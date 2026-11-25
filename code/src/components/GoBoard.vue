@@ -8,10 +8,11 @@
 
 import { computed, shallowRef, useTemplateRef } from 'vue';
 
-import { useElementWidth } from '../composables/useElementWidth';
+import { useElementSize } from '../composables/useElementSize';
 import type { Board, Color, Move } from '../domain/board';
 import { BOARD_SIZE, formatCoordinate } from '../domain/board';
 import type { InfluencePoint } from '../domain/influence';
+import { fitBoardSize } from '../ui/boardSize';
 import {
   ALL_POINT_INDICES,
   BOARD_EXTENT,
@@ -36,10 +37,17 @@ const props = defineProps<{
   moveDelta: readonly number[];
   displayMode: DisplayMode;
   lastMove: Move | null;
+  /**
+   * 是否按「一屏工作区」布局：为 `true` 时棋盘同时受可用高度约束；
+   * 为 `false`（窄屏/很矮视口）时只按宽度适配，由页面自然纵向滚动。
+   */
+  fitHeight: boolean;
 }>();
 
 const emit = defineEmits<{
   place: [index: number];
+  /** 棋盘内右键（与「撤销一手」同义）；只在棋盘内拦截浏览器菜单。 */
+  undo: [];
 }>();
 
 /** 放大倍率：1 为适应容器宽度，放大后在容器内滚动。 */
@@ -51,9 +59,13 @@ const zoom = shallowRef(ZOOM_MIN);
 /** 只读引用：仅用于点击后把键盘焦点交给棋盘，便于接着用方向键试摆。 */
 const svgRef = useTemplateRef<SVGSVGElement>('board');
 
-/** 棋盘区容器：只读观测其宽度，用于计算像素尺寸。 */
+/**
+ * 棋盘可用区：只读观测其宽高，用于把棋盘正方形适配进一屏工作区。
+ * 高度只在布局确实限定高度时才有意义；自动高度下它等于上一帧的棋盘边长，
+ * 结果仍然是「按宽度适配」，不会来回振荡。
+ */
 const frameRef = useTemplateRef<HTMLDivElement>('frame');
-const frameWidth = useElementWidth(frameRef);
+const frameSize = useElementSize(frameRef);
 
 const STONE_RADIUS = 13.4;
 const HIT_RADIUS = CELL_SIZE / 2;
@@ -70,11 +82,13 @@ const CENTER_INDEX = 9 * BOARD_SIZE + 9;
 /** 键盘游标：始终指向一个交叉点。 */
 const cursor = shallowRef(CENTER_INDEX);
 
-const pixelWidth = computed(() => {
-  // 首帧宽度为 0 时给一个稳定的占位尺寸，避免布局跳动。
-  const base = frameWidth.value > 0 ? frameWidth.value : 320;
-  return Math.round(Math.min(Math.max(base, 240), 760) * zoom.value);
-});
+const boardSize = computed(() =>
+  fitBoardSize(
+    frameSize.value.width,
+    props.fitHeight ? frameSize.value.height : null,
+    zoom.value,
+  ),
+);
 
 const canZoomIn = computed(() => zoom.value < ZOOM_MAX - 1e-6);
 const canZoomOut = computed(() => zoom.value > ZOOM_MIN + 1e-6);
@@ -209,6 +223,13 @@ function placeAt(index: number): void {
   emit('place', index);
 }
 
+function onContextMenu(event: MouseEvent): void {
+  // 只在棋盘内拦原生菜单：右键即撤销一手，空盘时什么也不做（安全）。
+  event.preventDefault();
+  svgRef.value?.focus({ preventScroll: true });
+  emit('undo');
+}
+
 function onPointClick(index: number): void {
   // 鼠标/触屏点击后把焦点交给棋盘，后续方向键可直接继续试摆。
   svgRef.value?.focus({ preventScroll: true });
@@ -238,6 +259,11 @@ function onKeydown(event: KeyboardEvent): void {
       event.preventDefault();
       placeAt(cursor.value);
       return;
+    case 'ContextMenu':
+      // 菜单键等价于右键：撤销一手（不劫持 F10 等其他浏览器快捷键）。
+      event.preventDefault();
+      emit('undo');
+      return;
     case 'Home':
       event.preventDefault();
       cursor.value = CENTER_INDEX;
@@ -252,20 +278,21 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 </script>
 
 <template>
-  <div class="board-panel">
+  <div class="board-panel" :class="{ 'board-panel--fit-height': fitHeight }">
     <div ref="frame" class="board-panel__frame">
       <div class="board-panel__scroll">
         <svg
           ref="board"
           class="board"
           :class="{ 'board--zoomed': zoom > 1 }"
-          :width="pixelWidth"
-          :height="pixelWidth"
+          :width="boardSize"
+          :height="boardSize"
           :viewBox="`0 0 ${BOARD_EXTENT} ${BOARD_EXTENT}`"
           role="group"
-          aria-label="19 路棋盘。用方向键移动焦点，Enter 或空格落子。"
+          aria-label="19 路棋盘。用方向键移动焦点，Enter 或空格落子，右键撤销一手。"
           tabindex="0"
           @keydown="onKeydown"
+          @contextmenu="onContextMenu"
         >
           <!-- 木板 -->
           <rect
@@ -408,7 +435,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 
     <div class="board-panel__footer">
       <p class="board-panel__hint">
-        点击交叉点落子；键盘用方向键移动，Enter 或空格落子，Home 回到中心。
+        点击交叉点落子，右键撤销一手；键盘用方向键移动，Enter 或空格落子，Home 回到中心。
       </p>
       <div class="zoom">
         <span class="zoom__label" aria-hidden="true">{{ zoomLabel }}</span>
@@ -454,10 +481,26 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+}
+
+/* 一屏工作区：占满父级剩余高度，棋盘只能撑到可用区域为止。 */
+.board-panel--fit-height {
+  height: 100%;
+  min-height: 0;
 }
 
 .board-panel__frame {
   width: 100%;
+  min-width: 0;
+}
+
+.board-panel--fit-height .board-panel__frame {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .board-panel__scroll {
@@ -467,6 +510,22 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   background: var(--color-wood-deep);
   box-shadow: var(--shadow-card);
   -webkit-overflow-scrolling: touch;
+}
+
+/*
+ * 滚动容器贴合棋盘自身尺寸：默认 100% 时与棋盘等大，不留木色空白带、
+ * 不出现任何滚动条；只有放大到超出可用区时，`max-width/max-height`
+ * 才把它截到可用区并在这个内层容器里出现滚动条（唯一的滚动点）。
+ */
+.board-panel--fit-height .board-panel__scroll {
+  flex: 0 1 auto;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+  max-height: 100%;
+  /* 允许收缩到可用区以内：放大时滚动条出现在这里，而不是撑破面板。 */
+  min-width: 0;
+  min-height: 0;
 }
 
 .board {

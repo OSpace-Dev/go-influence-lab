@@ -10,13 +10,16 @@ import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
 import BoardLegend from './components/BoardLegend.vue';
 import GoBoard from './components/GoBoard.vue';
+import { useFitViewport } from './composables/useFitViewport';
 import { useGameSession } from './composables/useGameSession';
 import type { Color } from './domain/board';
 import { formatCoordinate } from './domain/board';
+import type { PlacementMode } from './composables/useGameSession';
 import type { DisplayMode } from './ui/presentation';
 import { countChangedPoints } from './ui/presentation';
 
 const {
+  mode,
   currentColor,
   displayMode,
   history,
@@ -26,12 +29,19 @@ const {
   moveDelta,
   canUndo,
   canClear,
+  setMode,
   setColor,
   setDisplayMode,
   place,
   undo,
   clear,
 } = useGameSession();
+
+/**
+ * 只有宽高都够用的视口才把棋盘锁在一屏内；窄屏/很矮视口自然纵向滚动，
+ * 阈值与 `@media` 回退保持一致。
+ */
+const fitViewport = useFitViewport();
 
 /** 清盘的二次确认状态，避免误触丢失整盘试摆。 */
 const confirmingClear = shallowRef(false);
@@ -41,6 +51,11 @@ const confirmButton = useTemplateRef<HTMLButtonElement>('confirmButton');
 
 /** 一次简短的状态反馈（落子被拒等），用 aria-live 播报。 */
 const notice = shallowRef('');
+
+const MODE_OPTIONS = [
+  { value: 'free', label: '自由试摆', hint: '黑白随时切换，同色可连摆' },
+  { value: 'alternate', label: '黑白轮流', hint: '空盘黑先，落子后自动换色' },
+] as const satisfies readonly { value: PlacementMode; label: string; hint: string }[];
 
 const COLOR_OPTIONS = [
   { value: 'black', label: '黑子', hint: '连续摆黑' },
@@ -65,6 +80,28 @@ const lastMoveLabel = computed(() => {
 
 const colorLabel = computed(() => (currentColor.value === 'black' ? '黑子' : '白子'));
 
+const isAlternate = computed(() => mode.value === 'alternate');
+
+/** 「黑」/「白」单字，用于「轮到黑」这类短语，避免读成「轮到黑子」。 */
+const colorShortLabel = computed(() => (currentColor.value === 'black' ? '黑' : '白'));
+
+/** 状态行与提示用的标签：轮流模式强调「轮到谁」，自由模式是「当前执子」。 */
+const colorStatusLabel = computed(() => (isAlternate.value ? '轮到' : '当前执子'));
+
+/** 轮流模式下的显眼提示；自由模式为空。 */
+const turnNotice = computed(() => (isAlternate.value ? `轮到${colorShortLabel.value}` : ''));
+
+/** 轮流模式下颜色由规则决定，按钮不再承诺「连续摆」。 */
+function colorOptionHint(option: (typeof COLOR_OPTIONS)[number]): string {
+  return isAlternate.value ? '轮流模式由规则决定' : option.hint;
+}
+
+const colorHint = computed(() =>
+  isAlternate.value
+    ? '轮流模式由规则决定，落子成功才换色。'
+    : '同色可以连续摆，不自动轮流。',
+);
+
 const displayLabel = computed(
   () => DISPLAY_OPTIONS.find((option) => option.value === displayMode.value)?.label ?? '',
 );
@@ -78,6 +115,8 @@ const changedPointCount = computed(() => {
 });
 
 function onPlace(index: number): void {
+  // 落子提示必须说「刚下的颜色」：轮流模式下落子后 currentColor 已变成下一手。
+  const placedColor = currentColor.value;
   const outcome = place(index);
   if (outcome === 'ignored') {
     const color = board.value[index] ?? null;
@@ -87,15 +126,21 @@ function onPlace(index: number): void {
         : `${formatCoordinate(index)} 已有${color === 'black' ? '黑' : '白'}子，不能覆盖。`;
     return;
   }
-  notice.value = `已在 ${formatCoordinate(index)} 落下${colorLabel.value}。`;
+  const placedLabel = placedColor === 'black' ? '黑子' : '白子';
+  notice.value = isAlternate.value
+    ? `已在 ${formatCoordinate(index)} 落下${placedLabel}，轮到${colorShortLabel.value}。`
+    : `已在 ${formatCoordinate(index)} 落下${placedLabel}。`;
 }
 
+/** 棋盘右键与「撤销一手」按钮共用：同样的守卫、同样的状态更新。 */
 function onUndo(): void {
   if (!canUndo.value) {
     return;
   }
   undo();
-  notice.value = '已撤销上一手。';
+  notice.value = isAlternate.value
+    ? `已撤销上一手，轮到${colorShortLabel.value}。`
+    : '已撤销上一手。';
 }
 
 function requestClear(): void {
@@ -117,11 +162,26 @@ function confirmClear(): void {
   }
   clear();
   confirmingClear.value = false;
-  notice.value = '棋盘已清空。';
+  notice.value = isAlternate.value
+    ? `棋盘已清空，${turnNotice.value}。`
+    : '棋盘已清空。';
+}
+
+function onModeChange(next: PlacementMode): void {
+  setMode(next);
+  const label = MODE_OPTIONS.find((option) => option.value === next)?.label ?? '';
+  notice.value =
+    next === 'alternate'
+      ? `已切到${label}，${turnNotice.value}。`
+      : `已切到${label}，当前落${colorLabel.value}。`;
 }
 
 function onColorChange(color: Color): void {
-  setColor(color);
+  if (!setColor(color)) {
+    // 轮流模式下颜色由规则决定，按钮不覆盖规则。
+    notice.value = `轮流模式由规则决定落子颜色，${turnNotice.value}。`;
+    return;
+  }
   notice.value = `现在落${color === 'black' ? '黑' : '白'}子。`;
 }
 
@@ -145,11 +205,11 @@ watch(canClear, (value) => {
     <header class="masthead">
       <h1 class="masthead__title">19 路布局试摆板</h1>
       <p class="masthead__subtitle">
-        选黑白、点交叉点落子，看看这一手让哪些空点的势力示意发生变化，再撤销试别的点。
+        点交叉点落子，看看这一手让哪些空点的势力示意发生变化，再撤销试别的点；棋盘上右键即撤销。
       </p>
       <ul class="masthead__caveats">
         <li class="caveat caveat--primary">势力示意，非地盘、非胜率，不判断死活</li>
-        <li class="caveat">自由试摆，不判提子、禁入或打劫</li>
+        <li class="caveat">自由试摆 / 黑白轮流，均不判提子、禁入或打劫</li>
       </ul>
     </header>
 
@@ -162,14 +222,43 @@ watch(canClear, (value) => {
           :move-delta="moveDelta"
           :display-mode="displayMode"
           :last-move="lastMove"
+          :fit-height="fitViewport"
           @place="onPlace"
+          @undo="onUndo"
         />
       </section>
 
       <aside class="workspace__side" aria-label="控制与说明">
+        <section class="panel" aria-labelledby="mode-heading">
+          <h2 id="mode-heading" class="panel__title">落子模式</h2>
+          <div class="segmented" role="group" aria-labelledby="mode-heading">
+            <button
+              v-for="option in MODE_OPTIONS"
+              :key="option.value"
+              type="button"
+              class="segmented__option"
+              :class="{ 'segmented__option--active': mode === option.value }"
+              :aria-pressed="mode === option.value"
+              @click="onModeChange(option.value)"
+            >
+              <span class="segmented__text">
+                <span class="segmented__label">{{ option.label }}</span>
+                <span class="segmented__hint">{{ option.hint }}</span>
+              </span>
+            </button>
+          </div>
+        </section>
+
         <section class="panel" aria-labelledby="color-heading">
-          <h2 id="color-heading" class="panel__title">落子颜色</h2>
-          <p class="panel__hint">同色可以连续摆，不自动轮流。</p>
+          <h2 id="color-heading" class="panel__title">
+            {{ isAlternate ? '轮到谁' : '落子颜色' }}
+          </h2>
+          <p class="panel__hint">{{ colorHint }}</p>
+          <!-- 不设 role="status"：落子/撤销的 aria-live 通知已包含「轮到谁」，避免重复播报。 -->
+          <p v-if="isAlternate" class="turn-badge">
+            <span class="turn-badge__dot" :class="`turn-badge__dot--${currentColor}`" aria-hidden="true"></span>
+            <span class="turn-badge__text">{{ turnNotice }}</span>
+          </p>
           <div class="segmented" role="group" aria-labelledby="color-heading">
             <button
               v-for="option in COLOR_OPTIONS"
@@ -178,12 +267,13 @@ watch(canClear, (value) => {
               class="segmented__option"
               :class="{ 'segmented__option--active': currentColor === option.value }"
               :aria-pressed="currentColor === option.value"
+              :aria-disabled="isAlternate"
               @click="onColorChange(option.value)"
             >
               <span class="segmented__dot" :class="`segmented__dot--${option.value}`" aria-hidden="true"></span>
               <span class="segmented__text">
                 <span class="segmented__label">{{ option.label }}</span>
-                <span class="segmented__hint">{{ option.hint }}</span>
+                <span class="segmented__hint">{{ colorOptionHint(option) }}</span>
               </span>
             </button>
           </div>
@@ -258,8 +348,8 @@ watch(canClear, (value) => {
               <dd class="status__value">{{ lastMoveLabel ?? '尚未落子' }}</dd>
             </div>
             <div class="status__row">
-              <dt class="status__label">当前执子</dt>
-              <dd class="status__value">{{ colorLabel }}</dd>
+              <dt class="status__label">{{ colorStatusLabel }}</dt>
+              <dd class="status__value">{{ isAlternate ? turnNotice : colorLabel }}</dd>
             </div>
             <div class="status__row">
               <dt class="status__label">视图</dt>
@@ -293,6 +383,7 @@ watch(canClear, (value) => {
 
 <style scoped>
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -363,7 +454,7 @@ watch(canClear, (value) => {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
   gap: 24px;
   align-items: start;
 }
@@ -379,7 +470,18 @@ watch(canClear, (value) => {
   min-width: 0;
 }
 
+/*
+ * 定位容器：这些区域里有 `.visually-hidden` 的绝对定位标题（1px 屏幕阅读器文本）。
+ * 若它们没有定位祖先，绝对定位会以 BODY 为参照，静态位置落在页面内容下方，
+ * 把 `document.scrollHeight` 撑高、在锁高的桌面布局里多出纵向溢出。
+ */
+.workspace__board,
+.workspace__side {
+  position: relative;
+}
+
 .panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -447,6 +549,45 @@ watch(canClear, (value) => {
 .segmented__dot--white {
   border: 1.5px solid var(--color-stone-white-edge);
   background: var(--color-stone-white);
+}
+
+/* 轮流模式下颜色由规则决定：按钮变淡但仍可聚焦，点击只给出解释。 */
+.segmented__option[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.turn-badge {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+}
+
+.turn-badge__dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.turn-badge__dot--black {
+  background: var(--color-stone-black);
+}
+
+.turn-badge__dot--white {
+  border: 1.5px solid var(--color-stone-white-edge);
+  background: var(--color-stone-white);
+}
+
+.turn-badge__text {
+  color: var(--color-accent-strong);
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .segmented__text {
@@ -579,6 +720,13 @@ watch(canClear, (value) => {
   }
 }
 
+/* 很矮的视口同样回退成自然纵向滚动，保证控件够得着。 */
+@media (min-width: 961px) and (max-height: 619px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 520px) {
   .masthead__title {
     font-size: 20px;
@@ -588,4 +736,73 @@ watch(canClear, (value) => {
     padding: 14px;
   }
 }
+/**
+ * 一屏工作区（桌面）：整页锁在视口高度内，页头/页脚各占自然高度，
+ * 中间工作区吃掉剩余空间；右侧面板独立纵向滚动，棋盘随工作区尺寸适配
+ * 且不跟着侧板一起滚。只在宽高都够用时启用，与 `useFitViewport` 阈值一致。
+ *
+ * 放在样式末尾，避免被前面同名基类规则（如 `.workspace` 的
+ * `align-items: start`）按源码顺序覆盖。
+ */
+@media (min-width: 961px) and (min-height: 620px) {
+  .app {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    gap: 16px;
+    padding: 20px 24px;
+    overflow: hidden;
+  }
+
+  .masthead {
+    flex: none;
+  }
+
+  .masthead__caveats {
+    margin-top: 0;
+  }
+
+  /* 显式行高，棋盘列与侧板共享同一行高度；两列都给 minmax(0, …) 以便收缩。 */
+  .workspace {
+    grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  /* 棋盘列自身也是单行网格：隐藏标题绝对定位不占位，面板填满整行。 */
+  .workspace__board {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* 只让棋盘面板占据这一行；隐藏标题是绝对定位，不参与排布。 */
+  .workspace__board > :last-child {
+    grid-row: 1;
+    grid-column: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* 侧板独立纵向滚动，棋盘不随之移动。 */
+  .workspace__side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+  }
+
+  .app__footer {
+    flex: none;
+  }
+
+  .app__footer-text {
+    padding-top: 8px;
+  }
+}
+
 </style>

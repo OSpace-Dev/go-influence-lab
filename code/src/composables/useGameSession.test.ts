@@ -32,9 +32,10 @@ const T1 = 360;
 const C3 = 16 * 19 + 2;
 
 describe('初始状态', () => {
-  it('默认执黑、全盘势力、空盘、无最近一手', () => {
+  it('默认自由试摆、执黑、全盘势力、空盘、无最近一手', () => {
     const game = session();
 
+    expect(game.mode.value).toBe('free');
     expect(game.currentColor.value).toBe('black');
     expect(game.displayMode.value).toBe('full');
     expect(game.history.value).toEqual([]);
@@ -334,5 +335,175 @@ describe('历史只读', () => {
       });
     }).toThrow();
     expect(game.history.value).toHaveLength(1);
+  });
+});
+describe('落子模式：默认自由', () => {
+  it('默认自由试摆，切换颜色不受限制', () => {
+    const game = session();
+
+    expect(game.mode.value).toBe('free');
+    expect(game.setColor('white')).toBe(true);
+    expect(game.currentColor.value).toBe('white');
+  });
+});
+
+describe('轮流模式', () => {
+  it('空盘黑先，成功落子后自动换色', () => {
+    const game = session();
+    game.setMode('alternate');
+
+    expect(game.currentColor.value).toBe('black');
+    game.place(A19);
+    expect(game.history.value).toEqual([{ index: A19, color: 'black' }]);
+    expect(game.currentColor.value).toBe('white');
+    game.place(K10);
+    expect(game.history.value[1]).toEqual({ index: K10, color: 'white' });
+    expect(game.currentColor.value).toBe('black');
+    game.place(T1);
+    expect(game.history.value[2]).toEqual({ index: T1, color: 'black' });
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('点已占交叉点不换色、不改历史', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(K10);
+    expect(game.currentColor.value).toBe('white');
+    const history = game.history.value;
+
+    expect(game.place(K10)).toBe('ignored');
+    expect(game.history.value).toBe(history);
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('越界点击不换色', () => {
+    const game = session();
+    game.setMode('alternate');
+
+    expect(game.place(-1)).toBe('ignored');
+    expect(game.currentColor.value).toBe('black');
+  });
+
+  it('切换颜色被规则忽略，不改轮到色也不改历史', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(K10);
+    const history = game.history.value;
+
+    expect(game.setColor('black')).toBe(false);
+    expect(game.currentColor.value).toBe('white');
+    expect(game.history.value).toBe(history);
+  });
+
+  it('撤销后由被撤销那一手的颜色重新落子', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(A19);
+    game.place(K10);
+    game.place(T1);
+    expect(game.currentColor.value).toBe('white');
+
+    game.undo();
+    // 被撤销的是黑子，所以轮到黑。
+    expect(game.currentColor.value).toBe('black');
+    game.undo();
+    // 被撤销的是白子（混色历史里出现白），轮到色按被撤销子恢复。
+    expect(game.currentColor.value).toBe('white');
+    game.undo();
+    // 撤销到空盘：黑先。
+    expect(game.currentColor.value).toBe('black');
+    expect(game.history.value).toEqual([]);
+  });
+
+  it('非交替历史下撤销仍按被撤销子的颜色归还轮到色', () => {
+    const game = session();
+    // 先在自由模式摆一手白，再进轮流：下一手是黑。
+    game.setColor('white');
+    game.place(A19);
+    game.setMode('alternate');
+    expect(game.currentColor.value).toBe('black');
+    game.place(K10);
+
+    game.undo();
+    // 被撤销的是黑子，回到黑；而不是「末手对方」推出来的错误颜色。
+    expect(game.currentColor.value).toBe('black');
+    expect(game.history.value).toEqual([{ index: A19, color: 'white' }]);
+
+    game.undo();
+    expect(game.currentColor.value).toBe('white');
+    expect(game.history.value).toEqual([]);
+  });
+
+  it('切入轮流时按最后一手的反色继续，不改盘面', () => {
+    const game = session();
+    game.place(A19);
+    const history = game.history.value;
+    const board = game.board.value;
+
+    game.setMode('alternate');
+
+    expect(game.currentColor.value).toBe('white');
+    expect(game.history.value).toBe(history);
+    expect(game.board.value).toBe(board);
+  });
+
+  it('空盘切入轮流为黑先', () => {
+    const game = session();
+    game.setColor('white');
+
+    game.setMode('alternate');
+
+    expect(game.currentColor.value).toBe('black');
+  });
+
+  it('轮流模式清盘回到黑先', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(A19);
+    game.place(K10);
+    expect(game.currentColor.value).toBe('black');
+
+    game.clear();
+
+    expect(game.history.value).toEqual([]);
+    expect(game.currentColor.value).toBe('black');
+  });
+
+  it('切回自由恢复此前手选的颜色，无需保留每模式历史', () => {
+    const game = session();
+    game.setColor('white');
+    game.setMode('alternate');
+    game.place(A19);
+    game.place(K10);
+
+    game.setMode('free');
+
+    expect(game.currentColor.value).toBe('white');
+    // 自由模式恢复后可以同色连摆。
+    game.place(T1);
+    game.place(C3);
+    expect(game.history.value.slice(-2).map((move) => move.color)).toEqual(['white', 'white']);
+  });
+
+  it('重复切回同一模式是空操作，不改变轮到色', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(A19);
+    expect(game.currentColor.value).toBe('white');
+
+    game.setMode('alternate');
+
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('自由模式下 out-of-turn 颜色仍可与历史混色（不是规则裁定）', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(A19);
+    game.setMode('free');
+    game.setColor('black');
+    game.place(K10);
+
+    expect(game.history.value.map((move) => move.color)).toEqual(['black', 'black']);
   });
 });
