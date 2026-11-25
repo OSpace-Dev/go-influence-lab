@@ -1,0 +1,118 @@
+/**
+ * 全局样式：设计令牌、重置与排版。
+ *
+ * 取向：简洁米白工作台、暖木棋盘、墨绿强调、系统中文字体；不加载任何外部资源，
+ * 不使用装饰性动画。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 工作台与表面 */
+  --color-workbench: #f6f2ea;
+  --color-surface: #fffdf8;
+  --color-surface-muted: #f2ece1;
+  --color-line: #e2d9c9;
+  --color-line-strong: #cbbfaa;
+
+  /* 墨绿强调 */
+  --color-accent: #2f5d4f;
+  --color-accent-strong: #244b40;
+  --color-accent-soft: #e3ece7;
+
+  /* 文字 */
+  --color-text: #29241f;
+  --color-text-muted: #6c6257;
+  --color-text-faint: #8d8377;
+
+  /* 棋盘 */
+  --color-wood-light: #ecd3a8;
+  --color-wood: #e4c495;
+  --color-wood-deep: #d8b380;
+  --color-grid: #6f5334;
+  --color-board-label: #6b5233;
+
+  /* 棋子 */
+  --color-stone-black: #221f1c;
+  --color-stone-black-edge: #100e0c;
+  --color-stone-white: #fcfaf4;
+  --color-stone-white-edge: #b6ab98;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans CJK SC', sans-serif;
+
+  --shadow-card: 0 1px 2px rgb(41 36 31 / 6%), 0 8px 24px rgb(41 36 31 / 6%);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  background-color: var(--color-workbench);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+:where(button, a, [tabindex]):focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* 屏幕阅读器专用文本 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

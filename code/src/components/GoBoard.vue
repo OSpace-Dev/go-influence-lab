@@ -1,0 +1,645 @@
+<script setup lang="ts">
+/**
+ * 19 路棋盘 SVG：网格、星位、坐标、势力层、本手变化层、棋子与交互。
+ *
+ * 本组件只负责「画」与「点」：棋盘数据和势力数值都由父级传入，
+ * 落子意图通过 `place` 事件向上抛出，自身不改写任何棋局状态。
+ */
+
+import { computed, shallowRef, useTemplateRef } from 'vue';
+
+import { useElementWidth } from '../composables/useElementWidth';
+import type { Board, Color, Move } from '../domain/board';
+import { BOARD_SIZE, formatCoordinate } from '../domain/board';
+import type { InfluencePoint } from '../domain/influence';
+import {
+  ALL_POINT_INDICES,
+  BOARD_EXTENT,
+  CELL_SIZE,
+  columnLabels,
+  gridLines,
+  pointCenter,
+  rowLabels,
+  starPoints,
+} from '../ui/boardGeometry';
+import {
+  deltaMark,
+  influenceMark,
+  type DisplayMode,
+  type DeltaMark,
+  type InfluenceMark,
+} from '../ui/presentation';
+
+const props = defineProps<{
+  board: Board;
+  influence: readonly InfluencePoint[];
+  moveDelta: readonly number[];
+  displayMode: DisplayMode;
+  lastMove: Move | null;
+}>();
+
+const emit = defineEmits<{
+  place: [index: number];
+}>();
+
+/** 放大倍率：1 为适应容器宽度，放大后在容器内滚动。 */
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 2.4;
+const ZOOM_STEP = 0.2;
+const zoom = shallowRef(ZOOM_MIN);
+
+/** 只读引用：仅用于点击后把键盘焦点交给棋盘，便于接着用方向键试摆。 */
+const svgRef = useTemplateRef<SVGSVGElement>('board');
+
+/** 棋盘区容器：只读观测其宽度，用于计算像素尺寸。 */
+const frameRef = useTemplateRef<HTMLDivElement>('frame');
+const frameWidth = useElementWidth(frameRef);
+
+const STONE_RADIUS = 13.4;
+const HIT_RADIUS = CELL_SIZE / 2;
+
+/** 静态几何只计算一次。 */
+const LINES = gridLines();
+const STARS = starPoints();
+const COLUMN_LABELS = columnLabels();
+const ROW_LABELS = rowLabels();
+const CENTERS = ALL_POINT_INDICES.map((index) => pointCenter(index));
+
+const CENTER_INDEX = 9 * BOARD_SIZE + 9;
+
+/** 键盘游标：始终指向一个交叉点。 */
+const cursor = shallowRef(CENTER_INDEX);
+
+const pixelWidth = computed(() => {
+  // 首帧宽度为 0 时给一个稳定的占位尺寸，避免布局跳动。
+  const base = frameWidth.value > 0 ? frameWidth.value : 320;
+  return Math.round(Math.min(Math.max(base, 240), 760) * zoom.value);
+});
+
+const canZoomIn = computed(() => zoom.value < ZOOM_MAX - 1e-6);
+const canZoomOut = computed(() => zoom.value > ZOOM_MIN + 1e-6);
+
+type StoneView = Readonly<{ index: number; x: number; y: number; color: Color }>;
+
+const stones = computed<readonly StoneView[]>(() => {
+  const result: StoneView[] = [];
+  for (const index of ALL_POINT_INDICES) {
+    const color = props.board[index] ?? null;
+    if (color === null) {
+      continue;
+    }
+    const center = CENTERS[index];
+    if (center === undefined) {
+      continue;
+    }
+    result.push({ index, x: center.x, y: center.y, color });
+  }
+  return result;
+});
+
+type InfluenceView = Readonly<{ index: number; x: number; y: number; mark: InfluenceMark }>;
+
+/** 全盘势力标记：只在空点上，且只在「全盘势力」显示。 */
+const influenceViews = computed<readonly InfluenceView[]>(() => {
+  if (props.displayMode !== 'full') {
+    return [];
+  }
+  const result: InfluenceView[] = [];
+  for (const index of ALL_POINT_INDICES) {
+    if ((props.board[index] ?? null) !== null) {
+      continue;
+    }
+    const point = props.influence[index];
+    if (point === undefined) {
+      continue;
+    }
+    const mark = influenceMark(point);
+    if (mark === null) {
+      continue;
+    }
+    const center = CENTERS[index];
+    if (center === undefined) {
+      continue;
+    }
+    result.push({ index, x: center.x, y: center.y, mark });
+  }
+  return result;
+});
+
+type DeltaView = Readonly<{ index: number; x: number; y: number; mark: DeltaMark }>;
+
+/** 本手变化描边：两种势力视图都叠加，隐藏视图不叠加。 */
+const deltaViews = computed<readonly DeltaView[]>(() => {
+  if (props.displayMode === 'hidden') {
+    return [];
+  }
+  const result: DeltaView[] = [];
+  for (const index of ALL_POINT_INDICES) {
+    if ((props.board[index] ?? null) !== null) {
+      continue;
+    }
+    const delta = props.moveDelta[index];
+    if (delta === undefined) {
+      continue;
+    }
+    const mark = deltaMark(delta);
+    if (mark === null) {
+      continue;
+    }
+    const center = CENTERS[index];
+    if (center === undefined) {
+      continue;
+    }
+    result.push({ index, x: center.x, y: center.y, mark });
+  }
+  return result;
+});
+
+const cursorCenter = computed(() => CENTERS[cursor.value] ?? { x: 0, y: 0 });
+
+const lastMoveCenter = computed(() => {
+  const move = props.lastMove;
+  if (move === null) {
+    return null;
+  }
+  return CENTERS[move.index] ?? null;
+});
+
+/** 游标所在点的语义状态，供屏幕阅读器与提示文案使用。 */
+const cursorStatus = computed(() => {
+  const index = cursor.value;
+  const coordinate = formatCoordinate(index);
+  const color = props.board[index] ?? null;
+  if (color === 'black') {
+    return `${coordinate}，黑子`;
+  }
+  if (color === 'white') {
+    return `${coordinate}，白子`;
+  }
+  return `${coordinate}，空点`;
+});
+
+function setZoom(next: number): void {
+  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(next.toFixed(2))));
+  zoom.value = clamped;
+}
+
+function zoomIn(): void {
+  setZoom(zoom.value + ZOOM_STEP);
+}
+
+function zoomOut(): void {
+  setZoom(zoom.value - ZOOM_STEP);
+}
+
+function resetZoom(): void {
+  setZoom(ZOOM_MIN);
+}
+
+function moveCursor(deltaRow: number, deltaColumn: number): void {
+  const row = Math.floor(cursor.value / BOARD_SIZE);
+  const column = cursor.value % BOARD_SIZE;
+  const nextRow = Math.min(BOARD_SIZE - 1, Math.max(0, row + deltaRow));
+  const nextColumn = Math.min(BOARD_SIZE - 1, Math.max(0, column + deltaColumn));
+  cursor.value = nextRow * BOARD_SIZE + nextColumn;
+}
+
+function placeAt(index: number): void {
+  cursor.value = index;
+  emit('place', index);
+}
+
+function onPointClick(index: number): void {
+  // 鼠标/触屏点击后把焦点交给棋盘，后续方向键可直接继续试摆。
+  svgRef.value?.focus({ preventScroll: true });
+  placeAt(index);
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  switch (event.key) {
+    case 'ArrowUp':
+      event.preventDefault();
+      moveCursor(-1, 0);
+      return;
+    case 'ArrowDown':
+      event.preventDefault();
+      moveCursor(1, 0);
+      return;
+    case 'ArrowLeft':
+      event.preventDefault();
+      moveCursor(0, -1);
+      return;
+    case 'ArrowRight':
+      event.preventDefault();
+      moveCursor(0, 1);
+      return;
+    case 'Enter':
+    case ' ':
+      event.preventDefault();
+      placeAt(cursor.value);
+      return;
+    case 'Home':
+      event.preventDefault();
+      cursor.value = CENTER_INDEX;
+      return;
+    default:
+      return;
+  }
+}
+
+/** 图标按钮文案（含当前倍率）。 */
+const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
+</script>
+
+<template>
+  <div class="board-panel">
+    <div ref="frame" class="board-panel__frame">
+      <div class="board-panel__scroll">
+        <svg
+          ref="board"
+          class="board"
+          :class="{ 'board--zoomed': zoom > 1 }"
+          :width="pixelWidth"
+          :height="pixelWidth"
+          :viewBox="`0 0 ${BOARD_EXTENT} ${BOARD_EXTENT}`"
+          role="group"
+          aria-label="19 路棋盘。用方向键移动焦点，Enter 或空格落子。"
+          tabindex="0"
+          @keydown="onKeydown"
+        >
+          <!-- 木板 -->
+          <rect
+            class="board__wood"
+            x="0"
+            y="0"
+            :width="BOARD_EXTENT"
+            :height="BOARD_EXTENT"
+            rx="10"
+          />
+
+          <!-- 网格 -->
+          <g class="board__grid" aria-hidden="true">
+            <line
+              v-for="line in LINES"
+              :key="line.key"
+              :x1="line.x1"
+              :y1="line.y1"
+              :x2="line.x2"
+              :y2="line.y2"
+            />
+          </g>
+
+          <!-- 星位 -->
+          <g class="board__stars" aria-hidden="true">
+            <circle
+              v-for="(star, starIndex) in STARS"
+              :key="`star-${starIndex}`"
+              :cx="star.x"
+              :cy="star.y"
+              r="3.4"
+            />
+          </g>
+
+          <!-- 坐标 -->
+          <g class="board__labels" aria-hidden="true">
+            <text
+              v-for="label in COLUMN_LABELS"
+              :key="label.key"
+              :x="label.x"
+              :y="label.y"
+              text-anchor="middle"
+              dominant-baseline="middle"
+            >
+              {{ label.text }}
+            </text>
+            <text
+              v-for="label in ROW_LABELS"
+              :key="label.key"
+              :x="label.x"
+              :y="label.y"
+              text-anchor="middle"
+              dominant-baseline="middle"
+            >
+              {{ label.text }}
+            </text>
+          </g>
+
+          <!-- 全盘势力：空点圆斑，正黑负白，接近零用中性虚环 -->
+          <g v-if="influenceViews.length > 0" class="influence" aria-hidden="true">
+            <circle
+              v-for="view in influenceViews"
+              :key="`influence-${view.index}`"
+              :cx="view.x"
+              :cy="view.y"
+              :r="view.mark.radius"
+              :class="`influence__dot influence__dot--${view.mark.tone}`"
+              :style="{ opacity: view.mark.opacity }"
+            />
+          </g>
+
+          <!-- 本手变化：描边叠加，与势力圆斑形状不同以免混淆 -->
+          <g v-if="deltaViews.length > 0" class="delta" aria-hidden="true">
+            <rect
+              v-for="view in deltaViews"
+              :key="`delta-${view.index}`"
+              :x="view.x - 11"
+              :y="view.y - 11"
+              width="22"
+              height="22"
+              rx="5"
+              :class="`delta__mark delta__mark--${view.mark.tone}`"
+              :stroke-width="view.mark.strokeWidth"
+            />
+          </g>
+
+          <!-- 棋子 -->
+          <g class="stones">
+            <circle
+              v-for="stone in stones"
+              :key="`stone-${stone.index}`"
+              :cx="stone.x"
+              :cy="stone.y"
+              :r="STONE_RADIUS"
+              :class="`stone stone--${stone.color}`"
+            />
+          </g>
+
+          <!-- 最近落子标记 -->
+          <g v-if="lastMoveCenter !== null" class="last-move" aria-hidden="true">
+            <circle
+              :cx="lastMoveCenter.x"
+              :cy="lastMoveCenter.y"
+              r="4.6"
+              :class="[
+                'last-move__dot',
+                lastMove?.color === 'black' ? 'last-move__dot--on-black' : 'last-move__dot--on-white',
+              ]"
+            />
+          </g>
+
+          <!-- 键盘游标 -->
+          <g class="cursor" aria-hidden="true">
+            <rect
+              :x="cursorCenter.x - 15"
+              :y="cursorCenter.y - 15"
+              width="30"
+              height="30"
+              rx="6"
+              class="cursor__ring"
+            />
+          </g>
+
+          <!-- 点击热区：每个交叉点一个方形，点击落在最近的交叉点 -->
+          <g class="hit-area">
+            <rect
+              v-for="index in ALL_POINT_INDICES"
+              :key="`hit-${index}`"
+              :x="(CENTERS[index]?.x ?? 0) - HIT_RADIUS"
+              :y="(CENTERS[index]?.y ?? 0) - HIT_RADIUS"
+              :width="HIT_RADIUS * 2"
+              :height="HIT_RADIUS * 2"
+              class="hit-area__cell"
+              @click="onPointClick(index)"
+            />
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="board-panel__footer">
+      <p class="board-panel__hint">
+        点击交叉点落子；键盘用方向键移动，Enter 或空格落子，Home 回到中心。
+      </p>
+      <div class="zoom">
+        <span class="zoom__label" aria-hidden="true">{{ zoomLabel }}</span>
+        <button
+          type="button"
+          class="zoom__button"
+          :disabled="!canZoomOut"
+          aria-label="缩小棋盘"
+          @click="zoomOut"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          class="zoom__button"
+          :disabled="!canZoomIn"
+          aria-label="放大棋盘"
+          @click="zoomIn"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          class="zoom__button zoom__button--wide"
+          :disabled="zoom === ZOOM_MIN"
+          aria-label="恢复适应宽度"
+          @click="resetZoom"
+        >
+          适应
+        </button>
+      </div>
+    </div>
+
+    <p class="visually-hidden" role="status" aria-live="polite">焦点：{{ cursorStatus }}。</p>
+    <p class="board-panel__grid-hint">
+      当前焦点：<strong>{{ cursorStatus }}</strong>
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.board-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.board-panel__frame {
+  width: 100%;
+}
+
+.board-panel__scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+  background: var(--color-wood-deep);
+  box-shadow: var(--shadow-card);
+  -webkit-overflow-scrolling: touch;
+}
+
+.board {
+  display: block;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+}
+
+.board__wood {
+  fill: var(--color-wood);
+}
+
+.board__grid line {
+  stroke: var(--color-grid);
+  stroke-width: 0.9;
+  stroke-linecap: square;
+}
+
+.board__stars circle {
+  fill: var(--color-grid);
+}
+
+.board__labels text {
+  fill: var(--color-board-label);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.influence__dot--black {
+  fill: var(--color-stone-black);
+}
+
+.influence__dot--white {
+  fill: none;
+  stroke: #fffdf7;
+  stroke-width: 2;
+}
+
+.influence__dot--neutral {
+  fill: none;
+  stroke: #7b6647;
+  stroke-width: 1.3;
+  stroke-dasharray: 2.4 2.2;
+}
+
+.delta__mark {
+  fill: none;
+}
+
+.delta__mark--toward-black {
+  stroke: #1c1815;
+}
+
+/* 浅色描边在暖木底上对比偏弱，用极轻的暗投影提亮边缘（非动画装饰）。 */
+.delta__mark--toward-white {
+  stroke: #fffdf7;
+  filter: drop-shadow(0 0 1.5px rgb(28 24 21 / 55%));
+}
+
+.stone {
+  stroke-width: 1;
+}
+
+.stone--black {
+  fill: var(--color-stone-black);
+  stroke: var(--color-stone-black-edge);
+}
+
+.stone--white {
+  fill: var(--color-stone-white);
+  stroke: var(--color-stone-white-edge);
+}
+
+.last-move__dot--on-black {
+  fill: #fdfaf3;
+}
+
+.last-move__dot--on-white {
+  fill: #221f1c;
+}
+
+.cursor__ring {
+  fill: none;
+  stroke: var(--color-accent-strong);
+  stroke-width: 2.4;
+  stroke-dasharray: 5 3;
+  opacity: 0;
+}
+
+.board:focus-visible .cursor__ring {
+  opacity: 1;
+}
+
+.hit-area__cell {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.hit-area__cell:hover {
+  fill: rgb(255 255 255 / 22%);
+}
+
+.board-panel__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.board-panel__hint {
+  flex: 1 1 240px;
+  color: var(--color-text-faint);
+  font-size: 13px;
+}
+
+.zoom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.zoom__label {
+  min-width: 3.2em;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.zoom__button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoom__button--wide {
+  font-size: 14px;
+}
+
+.zoom__button:disabled {
+  color: var(--color-text-faint);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.board-panel__grid-hint {
+  color: var(--color-text-faint);
+  font-size: 13px;
+}
+
+.board-panel__grid-hint strong {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  .board-panel__hint {
+    display: none;
+  }
+}
+</style>

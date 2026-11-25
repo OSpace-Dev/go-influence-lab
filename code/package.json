@@ -1,0 +1,25 @@
+{
+  "name": "go-layout-playground",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "19 路围棋布局试摆板：纯前端 Vue 3 + TypeScript + Vite + SVG",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.1",
+    "vue-tsc": "^3.3.14"
+  }
+}
