@@ -12,6 +12,7 @@ import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue';
 import {
   createBoard,
   placeMove,
+  POINT_COUNT,
   type Board,
   type Color,
   type Move,
@@ -41,6 +42,11 @@ export type GameSession = Readonly<{
   history: ComputedRef<readonly Move[]>;
   /** 当前盘面。 */
   board: ComputedRef<Board>;
+  /**
+   * 现存棋子的全局手数：第 n 手为 n，停着不存在。
+   * 试摆不会提子，因此与历史一一对应；索引长度始终等于棋盘。
+   */
+  numbers: ComputedRef<readonly (number | null)[]>;
   /** 当前全盘势力。 */
   influence: ComputedRef<ReturnType<typeof calculateInfluence>>;
   /** 最近一手；空盘为 `null`。 */
@@ -86,6 +92,13 @@ export function useGameSession(): GameSession {
 
   const history = computed<readonly Move[]>(() => moves.value);
   const board = computed<Board>(() => createBoard(moves.value));
+  const numbers = computed<readonly (number | null)[]>(() => {
+    const cells: (number | null)[] = new Array<number | null>(POINT_COUNT).fill(null);
+    moves.value.forEach((move, position) => {
+      cells[move.index] = position + 1;
+    });
+    return Object.freeze(cells);
+  });
   const influence = computed(() => calculateInfluence(board.value));
 
   const lastMove = computed<Move | null>(() => {
@@ -186,6 +199,7 @@ export function useGameSession(): GameSession {
     displayMode,
     history,
     board,
+    numbers,
     influence,
     lastMove,
     previousBoard,

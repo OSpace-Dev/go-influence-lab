@@ -2,7 +2,8 @@
 /**
  * 图例：说明势力层的颜色约定、本手变化描边、最近落子标记与免责声明。
  *
- * 图例本身不含状态；它只描述当前视图里可能出现的记号。
+ * 图例本身不含状态；它只描述当前视图里可能出现的记号，并按模式调整规则说明，
+ * 避免在规则对局里声称「不判提子」这类矛盾文案。
  */
 
 import { computed } from 'vue';
@@ -11,6 +12,12 @@ import type { DisplayMode } from '../ui/presentation';
 
 const props = defineProps<{
   displayMode: DisplayMode;
+  /** 当前是否为规则对局（提子/禁入生效）。 */
+  ruleMode: boolean;
+  /** 是否显示手数。 */
+  showNumbers: boolean;
+  /** 是否处于可标记死子的数子阶段。 */
+  markDead: boolean;
 }>();
 
 const showsInfluence = computed(() => props.displayMode === 'full');
@@ -51,8 +58,21 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
       <li class="legend__item">
         <span class="legend__swatch legend__swatch--last" aria-hidden="true"></span>
         <span>
-          <strong>最近落子</strong>：棋子中心的小点。
+          <strong>最近落子</strong>：棋子中心的小点；<strong>显示手数时改为外圈</strong>，不遮住数字。
           <template v-if="displayMode === 'delta'">本视图只显示这一手造成的空点偏移。</template>
+        </span>
+      </li>
+      <li v-if="showNumbers" class="legend__item">
+        <span class="legend__swatch legend__swatch--number" aria-hidden="true">7</span>
+        <span>
+          <strong>手数</strong>：只标在现存棋子上；被提的棋子连同旧手数一起消失，
+          停着不占点但占一手。不是棋谱回放。
+        </span>
+      </li>
+      <li v-if="markDead" class="legend__item">
+        <span class="legend__swatch legend__swatch--dead" aria-hidden="true"></span>
+        <span>
+          <strong>已标死</strong>：棋子变淡并打叉。点击棋子按整块切换，再点一次取消。
         </span>
       </li>
     </ul>
@@ -62,8 +82,13 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
         <strong>势力示意，非地盘、非胜率，不判断死活。</strong>
         颜色面积不能给着法打分，净值接近零也不等于安全。
       </p>
-      <p class="legend__note">
-        <strong>自由试摆，不判提子、禁入或打劫。</strong>
+      <p v-if="ruleMode" class="legend__note">
+        <strong>规则对局。</strong>
+        自动轮流，生效项：提子、禁占点、禁自杀、简单劫（不判全局同形）；不判死活、双活。
+        数子按中国规则估算，白贴 7.5，结果由玩家标死并确认。
+      </p>
+      <p v-else class="legend__note">
+        <strong>试摆，不判提子、禁入或打劫。</strong>
         黑白可随时切换、同色可连摆，棋子不会因规则被提掉。
       </p>
     </div>
@@ -163,6 +188,46 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   border-radius: 50%;
   transform: translate(-50%, -50%);
   content: '';
+}
+
+.legend__swatch--number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-stone-black-edge);
+  background: var(--color-stone-black);
+  color: #fdfaf3;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.legend__swatch--dead {
+  position: relative;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-muted);
+  opacity: 0.75;
+}
+
+.legend__swatch--dead::before,
+.legend__swatch--dead::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 2.4px;
+  background: #8c3b28;
+  border-radius: 1px;
+  content: '';
+}
+
+.legend__swatch--dead::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.legend__swatch--dead::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 .legend__notes {

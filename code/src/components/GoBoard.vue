@@ -42,12 +42,29 @@ const props = defineProps<{
    * 为 `false`（窄屏/很矮视口）时只按宽度适配，由页面自然纵向滚动。
    */
   fitHeight: boolean;
+  /** 现存棋子的全局手数；`showNumbers` 为 `false` 时不使用。 */
+  numbers?: readonly (number | null)[];
+  /** 是否在棋子上显示手数；所有模式共用同一开关。 */
+  showNumbers?: boolean;
+  /** 已被玩家标记为死子的交叉点（只在规则对局的计分阶段非空）。 */
+  dead?: ReadonlySet<number>;
+  /** 当前模式的交互说明，用于棋盘页脚提示。 */
+  hint?: string;
+  /** 仅供屏幕阅读器的交互说明（包含键盘操作）；缺省时用试摆文案。 */
+  ariaHint?: string;
+  /**
+   * 进入「标记死子」交互：点击/Enter 棋子在「标死」与「取消」间切换。
+   * 只为规则对局计分阶段开启，其他模式点棋子仍不做事。
+   */
+  markDead?: boolean;
 }>();
 
 const emit = defineEmits<{
   place: [index: number];
   /** 棋盘内右键（与「撤销一手」同义）；只在棋盘内拦截浏览器菜单。 */
   undo: [];
+  /** 标记/取消整块死子（调用方负责按 `collectGroup` 扩展整块）。 */
+  toggleDead: [index: number];
 }>();
 
 /** 放大倍率：1 为适应容器宽度，放大后在容器内滚动。 */
@@ -93,7 +110,14 @@ const boardSize = computed(() =>
 const canZoomIn = computed(() => zoom.value < ZOOM_MAX - 1e-6);
 const canZoomOut = computed(() => zoom.value > ZOOM_MIN + 1e-6);
 
-type StoneView = Readonly<{ index: number; x: number; y: number; color: Color }>;
+type StoneView = Readonly<{
+  index: number;
+  x: number;
+  y: number;
+  color: Color;
+  number: number | null;
+  dead: boolean;
+}>;
 
 const stones = computed<readonly StoneView[]>(() => {
   const result: StoneView[] = [];
@@ -106,7 +130,14 @@ const stones = computed<readonly StoneView[]>(() => {
     if (center === undefined) {
       continue;
     }
-    result.push({ index, x: center.x, y: center.y, color });
+    result.push({
+      index,
+      x: center.x,
+      y: center.y,
+      color,
+      number: props.showNumbers === true ? (props.numbers?.[index] ?? null) : null,
+      dead: props.dead?.has(index) === true,
+    });
   }
   return result;
 });
@@ -179,16 +210,30 @@ const lastMoveCenter = computed(() => {
   return CENTERS[move.index] ?? null;
 });
 
+/**
+ * 最近一手标记的形状：显示手数时改用外圈，避免圆点压住棋子上的数字。
+ */
+const lastMoveRing = computed(() => {
+  const move = props.lastMove;
+  return props.showNumbers === true && move !== null && (props.numbers?.[move.index] ?? null) !== null;
+});
+
 /** 游标所在点的语义状态，供屏幕阅读器与提示文案使用。 */
 const cursorStatus = computed(() => {
   const index = cursor.value;
   const coordinate = formatCoordinate(index);
   const color = props.board[index] ?? null;
+  const suffix =
+    props.markDead === true && color !== null
+      ? props.dead?.has(index) === true
+        ? '，已标死'
+        : '，活棋'
+      : '';
   if (color === 'black') {
-    return `${coordinate}，黑子`;
+    return `${coordinate}，黑子${suffix}`;
   }
   if (color === 'white') {
-    return `${coordinate}，白子`;
+    return `${coordinate}，白子${suffix}`;
   }
   return `${coordinate}，空点`;
 });
@@ -233,6 +278,21 @@ function onContextMenu(event: MouseEvent): void {
 function onPointClick(index: number): void {
   // 鼠标/触屏点击后把焦点交给棋盘，后续方向键可直接继续试摆。
   svgRef.value?.focus({ preventScroll: true });
+  if (props.markDead === true && (props.board[index] ?? null) !== null) {
+    cursor.value = index;
+    emit('toggleDead', index);
+    return;
+  }
+  placeAt(index);
+}
+
+/** Enter/空格：标记阶段点棋子标死，其余情况落子。 */
+function onActivate(index: number): void {
+  if (props.markDead === true && (props.board[index] ?? null) !== null) {
+    cursor.value = index;
+    emit('toggleDead', index);
+    return;
+  }
   placeAt(index);
 }
 
@@ -257,7 +317,7 @@ function onKeydown(event: KeyboardEvent): void {
     case 'Enter':
     case ' ':
       event.preventDefault();
-      placeAt(cursor.value);
+      onActivate(cursor.value);
       return;
     case 'ContextMenu':
       // 菜单键等价于右键：撤销一手（不劫持 F10 等其他浏览器快捷键）。
@@ -289,7 +349,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
           :height="boardSize"
           :viewBox="`0 0 ${BOARD_EXTENT} ${BOARD_EXTENT}`"
           role="group"
-          aria-label="19 路棋盘。用方向键移动焦点，Enter 或空格落子，右键撤销一手。"
+          :aria-label="`19 路棋盘。${ariaHint ?? '用方向键移动焦点，Enter 或空格落子，右键撤销一手。'}`"
           tabindex="0"
           @keydown="onKeydown"
           @contextmenu="onContextMenu"
@@ -379,7 +439,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             />
           </g>
 
-          <!-- 棋子 -->
+          <!-- 棋子（死子变淡并加叉） -->
           <g class="stones">
             <circle
               v-for="stone in stones"
@@ -387,13 +447,67 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
               :cx="stone.x"
               :cy="stone.y"
               :r="STONE_RADIUS"
-              :class="`stone stone--${stone.color}`"
+              :class="[
+                'stone',
+                `stone--${stone.color}`,
+                { 'stone--dead': stone.dead },
+              ]"
             />
           </g>
 
-          <!-- 最近落子标记 -->
+          <!-- 死子标记：整块变淡 + 明显交叉线，不只靠颜色 -->
+          <g v-if="stones.some((stone) => stone.dead)" class="dead-marks" aria-hidden="true">
+            <g v-for="stone in stones" :key="`dead-${stone.index}`">
+              <g v-if="stone.dead">
+                <line
+                  :x1="stone.x - 6.4"
+                  :y1="stone.y - 6.4"
+                  :x2="stone.x + 6.4"
+                  :y2="stone.y + 6.4"
+                  class="dead-marks__line"
+                />
+                <line
+                  :x1="stone.x - 6.4"
+                  :y1="stone.y + 6.4"
+                  :x2="stone.x + 6.4"
+                  :y2="stone.y - 6.4"
+                  class="dead-marks__line"
+                />
+              </g>
+            </g>
+          </g>
+
+          <!-- 手数：只在现存棋子上显示，被提的棋子没有数字 -->
+          <g v-if="showNumbers === true" class="numbers" aria-hidden="true">
+            <text
+              v-for="stone in stones"
+              v-show="stone.number !== null"
+              :key="`number-${stone.index}`"
+              :x="stone.x"
+              :y="stone.y"
+              text-anchor="middle"
+              dominant-baseline="central"
+              :class="[
+                'numbers__text',
+                `numbers__text--on-${stone.color}`,
+                { 'numbers__text--dead': stone.dead },
+              ]"
+            >
+              {{ stone.number }}
+            </text>
+          </g>
+
+          <!-- 最近落子标记：显示手数时用外圈，避免和数字重叠 -->
           <g v-if="lastMoveCenter !== null" class="last-move" aria-hidden="true">
             <circle
+              v-if="lastMoveRing"
+              :cx="lastMoveCenter.x"
+              :cy="lastMoveCenter.y"
+              :r="STONE_RADIUS + 2.4"
+              class="last-move__ring"
+            />
+            <circle
+              v-else
               :cx="lastMoveCenter.x"
               :cy="lastMoveCenter.y"
               r="4.6"
@@ -435,7 +549,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 
     <div class="board-panel__footer">
       <p class="board-panel__hint">
-        点击交叉点落子，右键撤销一手；键盘用方向键移动，Enter 或空格落子，Home 回到中心。
+        {{ hint ?? '点击交叉点落子，右键撤销一手；键盘用方向键移动，Enter 或空格落子，Home 回到中心。' }}
       </p>
       <div class="zoom">
         <span class="zoom__label" aria-hidden="true">{{ zoomLabel }}</span>
@@ -612,6 +726,44 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 
 .last-move__dot--on-white {
   fill: #221f1c;
+}
+
+/* 显示手数时改为外圈：不与棋子上的数字抢中心位置。 */
+.last-move__ring {
+  fill: none;
+  stroke: #c2410c;
+  stroke-width: 2.6;
+}
+
+/* 死子：变淡 + 深色叉线，颜色与形状双重提示。 */
+.stone--dead {
+  opacity: 0.42;
+}
+
+.dead-marks__line {
+  stroke: #8c3b28;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.numbers__text {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.numbers__text--on-black {
+  fill: #fdfaf3;
+}
+
+.numbers__text--on-white {
+  fill: #221f1c;
+}
+
+.numbers__text--dead {
+  opacity: 0.5;
 }
 
 .cursor__ring {
