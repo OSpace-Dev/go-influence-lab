@@ -13,9 +13,11 @@ import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 import AreaScorePanel from './components/AreaScorePanel.vue';
 import BoardLegend from './components/BoardLegend.vue';
 import GoBoard from './components/GoBoard.vue';
+import MoveComparisonPanel from './components/MoveComparisonPanel.vue';
 import RuleControls from './components/RuleControls.vue';
 import { useFitViewport } from './composables/useFitViewport';
 import { useGameSession } from './composables/useGameSession';
+import { useMoveComparison } from './composables/useMoveComparison';
 import { useRuleGame, type RuleOutcome } from './composables/useRuleGame';
 import type { Color } from './domain/board';
 import { createBoard, formatCoordinate } from './domain/board';
@@ -46,6 +48,13 @@ const {
 } = useGameSession();
 
 const rule = useRuleGame();
+
+/**
+ * 同局面 A/B 一手试下：独立于两套会话，只读锁定值并派生候选盘面，
+ * 从不写入历史、轮到色或原显示设置，退出即恢复原盘。
+ */
+const comparison = useMoveComparison();
+const isComparing = comparison.active;
 
 const boardMode = shallowRef<BoardMode>('free');
 const isRule = computed(() => boardMode.value === 'rule');
@@ -123,12 +132,40 @@ const ruleMoveDelta = computed(() =>
   calculateMoveDelta(rule.previousBoard.value ?? EMPTY_BOARD, rule.board.value),
 );
 
-/** 当前展示的盘面数据：按模式从对应会话取，绝不混用。 */
-const activeBoard = computed(() => (isRule.value ? rule.board.value : board.value));
-const activeNumbers = computed(() => (isRule.value ? rule.numbers.value : numbers.value));
-const activeInfluence = computed(() => (isRule.value ? ruleInfluence.value : influence.value));
-const activeMoveDelta = computed(() => (isRule.value ? ruleMoveDelta.value : moveDelta.value));
-const activeLastMove = computed(() => (isRule.value ? rule.lastMove.value : lastMove.value));
+/** 当前展示的盘面数据：按模式从对应会话取；A/B 比较期间整体改用候选盘面。 */
+const activeBoard = computed(() => {
+  if (isComparing.value) {
+    return comparison.board.value;
+  }
+  return isRule.value ? rule.board.value : board.value;
+});
+const activeNumbers = computed(() => {
+  if (isComparing.value) {
+    return comparison.numbers.value;
+  }
+  return isRule.value ? rule.numbers.value : numbers.value;
+});
+const activeInfluence = computed(() => {
+  if (isComparing.value) {
+    return comparison.influence.value;
+  }
+  return isRule.value ? ruleInfluence.value : influence.value;
+});
+const activeMoveDelta = computed(() => {
+  if (isComparing.value) {
+    return comparison.moveDelta.value;
+  }
+  return isRule.value ? ruleMoveDelta.value : moveDelta.value;
+});
+const activeLastMove = computed(() => {
+  if (isComparing.value) {
+    return comparison.lastMove.value;
+  }
+  return isRule.value ? rule.lastMove.value : lastMove.value;
+});
+const activeDisplayMode = computed<DisplayMode>(() =>
+  isComparing.value ? comparison.viewMode.value : displayMode.value,
+);
 const activeDead = computed(() =>
   isRule.value ? rule.dead.value : (EMPTY_DEAD as ReadonlySet<number>),
 );
@@ -171,6 +208,9 @@ const ruleCaveat = computed(() =>
 
 /** 棋盘下方的交互说明：键盘操作由棋盘自身的提示与 aria 说明给出，这里只说点击/右键。 */
 const boardHint = computed(() => {
+  if (isComparing.value) {
+    return 'A/B 试下：点空点放置或替换当前槽候选，右键清除本槽。';
+  }
   if (markDead.value) {
     return '数子：点击棋子标记/取消整块死子，确认计分后结果冻结。';
   }
@@ -181,12 +221,56 @@ const boardHint = computed(() => {
 });
 
 const boardAriaHint = computed(() =>
-  markDead.value
-    ? '数子阶段：用方向键移动焦点，Enter 或空格切换该棋子整块死子；右键撤销上一手。'
-    : '用方向键移动焦点，Enter 或空格落子，右键撤销一手。',
+  isComparing.value
+    ? 'A/B 试下：用方向键移动焦点，Enter 或空格放置当前槽候选，右键清除本槽。'
+    : markDead.value
+      ? '数子阶段：用方向键移动焦点，Enter 或空格切换该棋子整块死子；右键撤销上一手。'
+      : '用方向键移动焦点，Enter 或空格落子，右键撤销一手。',
 );
 
+/**
+ * 进入 A/B 试下：锁定当前盘面、原史手数与「下一手」颜色（自由模式为用户所选，
+ * 轮流模式为轮到的一方）。规则对局未开放此入口。
+ */
+function startComparison(): void {
+  if (isRule.value || isComparing.value) {
+    return;
+  }
+  comparison.start({
+    board: board.value,
+    numbers: numbers.value,
+    moveCount: history.value.length,
+    lastMove: lastMove.value,
+    color: currentColor.value,
+  });
+  confirmingClear.value = false;
+  clearNotice();
+}
+
+function exitComparison(): void {
+  if (!isComparing.value) {
+    return;
+  }
+  comparison.exit();
+  clearNotice();
+}
+
+/** 空白点落子；比较中则放置/替换当前槽候选，绝不写入原历史。 */
 function onPlace(index: number): void {
+  if (isComparing.value) {
+    const base = board.value[index] ?? null;
+    const outcome = comparison.placeCandidate(index);
+    if (outcome === 'ignored') {
+      reportProblem(
+        base === null
+          ? `${formatCoordinate(index)} 无法试下。`
+          : `${formatCoordinate(index)} 已有${base === 'black' ? '黑' : '白'}子，不能覆盖原盘。`,
+      );
+      return;
+    }
+    clearNotice();
+    return;
+  }
   if (isRule.value) {
     // 数子阶段点击棋子用于标死，由 `toggleDeadAt` 处理。
     if (markDead.value) {
@@ -268,8 +352,21 @@ function onReopenScore(): void {
   clearNotice();
 }
 
-/** 棋盘右键与各「撤销一手」按钮共用：同样的守卫、同样的状态更新。 */
+/** 侧栏「清除本手」：只清当前试法候选，不撤销原盘。 */
+function onClearCandidate(): void {
+  if (comparison.clearActive()) {
+    clearNotice();
+  }
+}
+
+/** 棋盘右键与各「撤销一手」按钮共用：同样的守卫、同样的状态更新。比较中右键改为清除本手。 */
 function onUndo(): void {
+  if (isComparing.value) {
+    if (comparison.clearActive()) {
+      clearNotice();
+    }
+    return;
+  }
   if (isRule.value) {
     if (!rule.canUndo.value) {
       return;
@@ -319,6 +416,11 @@ function confirmClear(): void {
 }
 
 function onModeChange(next: BoardMode): void {
+  if (next === boardMode.value) {
+    return;
+  }
+  // 切到其他模式先退出比较：候选从不写历史，退出后原盘自然恢复。
+  exitComparison();
   boardMode.value = next;
   if (next !== 'rule') {
     setMode(next);
@@ -337,8 +439,13 @@ function onColorChange(color: Color): void {
   clearNotice();
 }
 
+/** 势力视图：比较期间只改临时对比视图，原显示设置原样保留到退出之后。 */
 function onDisplayChange(mode: DisplayMode): void {
-  setDisplayMode(mode);
+  if (isComparing.value) {
+    comparison.setViewMode(mode);
+  } else {
+    setDisplayMode(mode);
+  }
   clearNotice();
 }
 
@@ -385,7 +492,7 @@ watch(boardMode, () => {
           :board="activeBoard"
           :influence="activeInfluence"
           :move-delta="activeMoveDelta"
-          :display-mode="displayMode"
+          :display-mode="activeDisplayMode"
           :last-move="activeLastMove"
           :fit-height="fitViewport"
           :numbers="activeNumbers"
@@ -454,50 +561,80 @@ watch(boardMode, () => {
           />
 
           <template v-else>
-            <!-- 轮流模式：只呈现轮到谁，不再给一对禁用的颜色按钮 -->
-            <div v-if="isAlternate" class="turn-line">
-              <span class="stone-dot" :class="`stone-dot--${currentColor}`" aria-hidden="true"></span>
-              <span class="turn-line__text">{{ turnNotice }}</span>
-              <span class="turn-line__meta">{{ positionLine }}</span>
-            </div>
+            <!-- 比较中：对比控件取代选色/撤销/清盘，不在原操作上偷偷行动 -->
+            <MoveComparisonPanel
+              v-if="isComparing"
+              :slot-a="comparison.slotA.value"
+              :slot-b="comparison.slotB.value"
+              :active-slot="comparison.activeSlot.value"
+              :lock-color="comparison.lockColor.value"
+              :move-count="comparison.moveCount.value"
+              :candidate-number="comparison.candidateNumber.value"
+              @select="comparison.select"
+              @clear="onClearCandidate"
+              @exit="exitComparison"
+            />
+
             <template v-else>
-              <h3 id="color-heading" class="field__label">落子颜色</h3>
-              <div class="tabs" role="group" aria-labelledby="color-heading">
+              <!-- 轮流模式：只呈现轮到谁，不再给一对禁用的颜色按钮 -->
+              <div v-if="isAlternate" class="turn-line">
+                <span
+                  class="stone-dot"
+                  :class="`stone-dot--${currentColor}`"
+                  aria-hidden="true"
+                ></span>
+                <span class="turn-line__text">{{ turnNotice }}</span>
+                <span class="turn-line__meta">{{ positionLine }}</span>
+              </div>
+              <template v-else>
+                <h3 id="color-heading" class="field__label">落子颜色</h3>
+                <div class="tabs" role="group" aria-labelledby="color-heading">
+                  <button
+                    v-for="option in COLOR_OPTIONS"
+                    :key="option.value"
+                    type="button"
+                    class="tabs__option"
+                    :class="{ 'tabs__option--active': currentColor === option.value }"
+                    :aria-pressed="currentColor === option.value"
+                    @click="onColorChange(option.value)"
+                  >
+                    <span
+                      class="stone-dot"
+                      :class="`stone-dot--${option.value}`"
+                      aria-hidden="true"
+                    ></span>
+                    {{ option.label }}
+                  </button>
+                </div>
+                <p class="panel__note">{{ positionLine }}</p>
+              </template>
+
+              <div class="actions">
+                <button type="button" class="button" :disabled="!canUndo" @click="onUndo">
+                  撤销一手
+                </button>
                 <button
-                  v-for="option in COLOR_OPTIONS"
-                  :key="option.value"
                   type="button"
-                  class="tabs__option"
-                  :class="{ 'tabs__option--active': currentColor === option.value }"
-                  :aria-pressed="currentColor === option.value"
-                  @click="onColorChange(option.value)"
+                  class="button button--danger"
+                  :disabled="!canClear"
+                  @click="requestClear"
                 >
-                  <span
-                    class="stone-dot"
-                    :class="`stone-dot--${option.value}`"
-                    aria-hidden="true"
-                  ></span>
-                  {{ option.label }}
+                  清盘
                 </button>
               </div>
-              <p class="panel__note">{{ positionLine }}</p>
-            </template>
 
-            <div class="actions">
-              <button type="button" class="button" :disabled="!canUndo" @click="onUndo">
-                撤销一手
-              </button>
               <button
                 type="button"
-                class="button button--danger"
-                :disabled="!canClear"
-                @click="requestClear"
+                class="compare-entry"
+                title="锁定当前盘面与下一手颜色，A/B 各试一手；规则对局不开放"
+                @click="startComparison"
               >
-                清盘
+                A/B 试下
               </button>
-            </div>
+            </template>
+            <!-- 注：确认条只在非比较状态下出现（比较开始时已清掉）。 -->
 
-            <div v-if="confirmingClear" class="confirm">
+            <div v-if="!isComparing && confirmingClear" class="confirm">
               <p class="confirm__text" role="alert">
                 清空全部 {{ moveCount }} 手？这一步不能撤销。
               </p>
@@ -541,8 +678,8 @@ watch(boardMode, () => {
                 :key="option.value"
                 type="button"
                 class="tabs__option"
-                :class="{ 'tabs__option--active': displayMode === option.value }"
-                :aria-pressed="displayMode === option.value"
+                :class="{ 'tabs__option--active': activeDisplayMode === option.value }"
+                :aria-pressed="activeDisplayMode === option.value"
                 @click="onDisplayChange(option.value)"
               >
                 {{ option.label }}
@@ -569,7 +706,7 @@ watch(boardMode, () => {
         <details class="legend-panel">
           <summary class="legend-panel__summary">图例</summary>
           <BoardLegend
-            :display-mode="displayMode"
+            :display-mode="activeDisplayMode"
             :rule-mode="isRule"
             :show-numbers="showNumbers"
             :mark-dead="markDead"
@@ -833,6 +970,26 @@ watch(boardMode, () => {
 .actions {
   display: flex;
   gap: 8px;
+}
+
+/* A/B 试下入口：次级动作，紧跟撤销/清盘之后，不抢主操作权重。 */
+.compare-entry {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.compare-entry:hover {
+  border-color: var(--color-accent);
+  border-style: solid;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
 }
 
 .button {
