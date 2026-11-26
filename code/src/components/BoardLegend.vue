@@ -31,11 +31,11 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
     <ul class="legend__list">
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--black" aria-hidden="true"></span>
-        <span><strong>偏黑的空点</strong>：实心深色圆斑，越深越大表示黑方影响越强。</span>
+        <span><strong>偏黑的空点</strong>：蓝色实心小菱形，越大、颜色越明显，黑方影响越强。</span>
       </li>
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--white" aria-hidden="true"></span>
-        <span><strong>偏白的空点</strong>：白色空心圆环，越粗越大表示白方影响越强。</span>
+        <span><strong>偏白的空点</strong>：青绿色空心小菱形，越大、颜色越明显，白方影响越强。</span>
       </li>
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--neutral" aria-hidden="true"></span>
@@ -137,14 +137,28 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   border-radius: 50%;
 }
 
-.legend__swatch--black {
-  border: 1px solid var(--color-wood);
-  background: var(--color-stone-black);
+.legend__swatch--black,
+.legend__swatch--white {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--color-wood);
 }
 
-.legend__swatch--white {
-  border: 2.5px solid #fffdf7;
-  background: var(--color-wood);
+.legend__swatch--black::before,
+.legend__swatch--white::before {
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  content: '';
+}
+
+.legend__swatch--black::before {
+  background: var(--color-influence-black);
+}
+
+.legend__swatch--white::before {
+  border: 1.5px solid var(--color-influence-white);
 }
 
 .legend__swatch--neutral {

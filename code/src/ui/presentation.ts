@@ -30,9 +30,9 @@ export const DELTA_EMPHASIS_RANGE = 0.65;
 /** 黑白填色的不透明度下限：数值很小也保持可见，避免被误读成「没有影响」。 */
 const MIN_INFLUENCE_OPACITY = 0.22;
 
-/** 单方向影响的圆心半径范围（viewBox 单位，棋盘格间距为 32）。 */
+/** 单方向势力菱形的中心到尖角距离，明显小于棋子半径（13.4）。 */
 const INFLUENCE_RADIUS_MIN = 4.5;
-const INFLUENCE_RADIUS_MAX = 11.5;
+const INFLUENCE_RADIUS_MAX = 8;
 
 /** 中性环的半径（小且明显，区别于黑白大面积填色）。 */
 const NEUTRAL_RADIUS_MIN = 3.5;

@@ -32,6 +32,10 @@
   --color-grid: #6f5334;
   --color-board-label: #6b5233;
 
+  /* 势力示意的色相与棋子黑白分开 */
+  --color-influence-black: #294e74;
+  --color-influence-white: #006057;
+
   /* 棋子 */
   --color-stone-black: #221f1c;
   --color-stone-black-edge: #100e0c;

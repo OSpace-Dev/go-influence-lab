@@ -411,20 +411,28 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </text>
           </g>
 
-          <!-- 全盘势力：空点圆斑，正黑负白，接近零用中性虚环 -->
+          <!-- 全盘势力：有方向用小菱形；双方影响接近仍用虚线小环。 -->
           <g v-if="influenceViews.length > 0" class="influence" aria-hidden="true">
-            <circle
+            <g
               v-for="view in influenceViews"
               :key="`influence-${view.index}`"
-              :cx="view.x"
-              :cy="view.y"
-              :r="view.mark.radius"
-              :class="`influence__dot influence__dot--${view.mark.tone}`"
-              :style="{ opacity: view.mark.opacity }"
-            />
+              :transform="`translate(${view.x} ${view.y})`"
+              :opacity="view.mark.opacity"
+            >
+              <circle
+                v-if="view.mark.tone === 'neutral'"
+                :r="view.mark.radius"
+                class="influence__dot influence__dot--neutral"
+              />
+              <path
+                v-else
+                :d="`M0 ${-view.mark.radius} L${view.mark.radius} 0 L0 ${view.mark.radius} L${-view.mark.radius} 0 Z`"
+                :class="`influence__dot influence__dot--${view.mark.tone}`"
+              />
+            </g>
           </g>
 
-          <!-- 本手变化：描边叠加，与势力圆斑形状不同以免混淆 -->
+          <!-- 本手变化：用比势力菱形更大的圆角方框。 -->
           <g v-if="deltaViews.length > 0" class="delta" aria-hidden="true">
             <rect
               v-for="view in deltaViews"
@@ -676,13 +684,14 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 }
 
 .influence__dot--black {
-  fill: var(--color-stone-black);
+  fill: var(--color-influence-black);
 }
 
 .influence__dot--white {
   fill: none;
-  stroke: #fffdf7;
+  stroke: var(--color-influence-white);
   stroke-width: 2;
+  stroke-linejoin: round;
 }
 
 .influence__dot--neutral {
