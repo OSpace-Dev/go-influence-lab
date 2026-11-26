@@ -9,7 +9,7 @@
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
 import type { Color } from '../domain/board';
-import { actionLabel, turnText, type RulePhase } from '../ui/rulePresentation';
+import { ruleStatsText, turnText, type RulePhase } from '../ui/rulePresentation';
 import type { RuleAction } from '../domain/rules';
 
 const props = defineProps<{
@@ -18,7 +18,6 @@ const props = defineProps<{
   consecutivePasses: number;
   captures: Readonly<Record<Color, number>>;
   phase: RulePhase;
-  deadCount: number;
   lastAction: RuleAction | null;
   canUndo: boolean;
   canPass: boolean;
@@ -38,7 +37,16 @@ const isPlaying = computed(() => props.phase === 'playing');
 const isScoring = computed(() => props.phase !== 'playing');
 
 const turnLabel = computed(() => (isPlaying.value ? turnText(props.nextColor) : '已进入数子'));
-const lastActionText = computed(() => actionLabel(props.lastAction));
+
+/** 手数、最近一步、提子与连续停着压成一行，不再占一张多行读数表。 */
+const statsText = computed(() =>
+  ruleStatsText({
+    actionCount: props.actionCount,
+    lastAction: props.lastAction,
+    captures: props.captures,
+    consecutivePasses: props.consecutivePasses,
+  }),
+);
 
 function requestClear(): void {
   if (!props.canClear) {
@@ -72,19 +80,13 @@ watch(
 </script>
 
 <template>
-  <section class="rule" aria-labelledby="rule-heading">
-    <h2 id="rule-heading" class="rule__title">规则对局</h2>
-    <p class="rule__hint">
-      空盘黑先，自动换色；按四邻提子，禁占点、禁自杀，简单劫只禁止立即回提（不判全局同形）。
-      <strong>与试摆板各自独立摆盘。</strong>
-    </p>
-
+  <div class="rule">
     <p class="turn-badge">
       <span class="turn-badge__dot" :class="`turn-badge__dot--${nextColor}`" aria-hidden="true"></span>
       <span class="turn-badge__text">{{ turnLabel }}</span>
     </p>
 
-    <div class="actions actions--stacked">
+    <div class="actions">
       <button type="button" class="button" :disabled="!canPass" @click="emit('pass')">
         停一手
       </button>
@@ -118,58 +120,21 @@ watch(
       </div>
     </div>
 
-    <dl class="status">
-      <div class="status__row">
-        <dt class="status__label">手数（含停着）</dt>
-        <dd class="status__value">{{ actionCount }}</dd>
-      </div>
-      <div class="status__row">
-        <dt class="status__label">最近一步</dt>
-        <dd class="status__value">{{ lastActionText }}</dd>
-      </div>
-      <div class="status__row">
-        <dt class="status__label">提子 黑 / 白</dt>
-        <dd class="status__value">{{ captures.black }} / {{ captures.white }}</dd>
-      </div>
-      <div class="status__row">
-        <dt class="status__label">连续停着</dt>
-        <dd class="status__value">{{ consecutivePasses }}</dd>
-      </div>
-      <div v-if="isScoring" class="status__row">
-        <dt class="status__label">已标死</dt>
-        <dd class="status__value">{{ deadCount }} 子</dd>
-      </div>
-    </dl>
+    <p class="stats">{{ statsText }}</p>
 
-    <p v-if="isScoring" class="rule__note">
-      数子阶段不能再落子或停着：撤销上一手即可继续对局。
-    </p>
-  </section>
+    <p v-if="isScoring" class="rule__note">数子阶段不能再落子或停着：撤销上一手即可继续对局。</p>
+  </div>
 </template>
 
 <style scoped>
+/*
+ * 规则控件只负责「轮到谁 + 停一手/撤销/清盘 + 一行读数」；
+ * 标题、模式与板面说明由父级面板给出，这里不再重复。
+ */
 .rule {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.rule__title {
-  color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.rule__hint {
-  color: var(--color-text-faint);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.rule__hint strong {
-  color: var(--color-text-muted);
-  font-weight: 600;
+  gap: 8px;
 }
 
 .rule__note {
@@ -182,7 +147,7 @@ watch(
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
   background: var(--color-accent-soft);
@@ -190,8 +155,8 @@ watch(
 
 .turn-badge__dot {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
 }
 
@@ -210,27 +175,25 @@ watch(
   font-weight: 650;
 }
 
+/* 三个操作并排；侧栏更窄时自然换行，仍有足够的点击高度。 */
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.actions--stacked {
-  flex-wrap: wrap;
-}
-
-.actions--stacked .button {
-  flex: 1 1 8em;
-  min-height: 44px;
+.actions .button {
+  flex: 1 1 6.5em;
+  min-height: 40px;
 }
 
 .button {
-  padding: 10px 14px;
+  padding: 8px 12px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -260,7 +223,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 10px 12px;
   border: 1px solid #d8a99b;
   border-radius: var(--radius-sm);
   background: #faf0ec;
@@ -281,32 +244,10 @@ watch(
   flex: 1;
 }
 
-.status {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-line);
-}
-
-.status__row {
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  align-items: baseline;
-}
-
-.status__label {
+.stats {
   color: var(--color-text-faint);
   font-size: 12.5px;
-}
-
-.status__value {
-  margin: 0;
-  color: var(--color-text);
-  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  line-height: 1.5;
 }
 </style>

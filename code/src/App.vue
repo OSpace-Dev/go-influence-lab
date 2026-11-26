@@ -20,9 +20,8 @@ import { useRuleGame, type RuleOutcome } from './composables/useRuleGame';
 import type { Color } from './domain/board';
 import { createBoard, formatCoordinate } from './domain/board';
 import { calculateInfluence, calculateMoveDelta } from './domain/influence';
-import { failureMessage, turnText, type RulePhase } from './ui/rulePresentation';
+import { failureMessage, type RulePhase } from './ui/rulePresentation';
 import type { DisplayMode } from './ui/presentation';
-import { countChangedPoints } from './ui/presentation';
 
 /** 界面层的三种模式：规则对局使用独立会话，不与试摆共用历史。 */
 type BoardMode = 'free' | 'alternate' | 'rule';
@@ -64,28 +63,54 @@ const confirmingClear = shallowRef(false);
 /** 确认框里的主按钮：打开时把焦点移过去，便于键盘操作。 */
 const confirmButton = useTemplateRef<HTMLButtonElement>('confirmButton');
 
-/** 一次简短的状态反馈（落子被拒等），用 aria-live 播报。 */
+/**
+ * 一次简短的状态反馈。只有失败/需要用户在棋盘上处理的情况才升成可见 banner；
+ * 普通成功步骤由界面状态本身（轮到谁、手数、按钮可用性）体现，不反复播报。
+ */
 const notice = shallowRef('');
+const noticeTone = shallowRef<'error' | 'info'>('info');
+const noticeIsError = computed(() => noticeTone.value === 'error');
+
+function setNotice(text: string, tone: 'error' | 'info' = 'info'): void {
+  notice.value = text;
+  noticeTone.value = tone;
+}
+
+/** 落子被拒/状态操作无效的统一出口：可见 banner + 屏幕阅读器播报。 */
+function reportProblem(text: string): void {
+  setNotice(text, 'error');
+}
+
+/** 普通成功步骤：不占 banner，只清掉上一条错误。 */
+function clearNotice(): void {
+  if (notice.value !== '') {
+    setNotice('');
+  }
+}
 
 /** 手数开关：三种模式共用，默认关闭以保持原盘面观感。 */
 const showNumbers = shallowRef(false);
 
+/**
+ * 顶部并排短标签：只保留能分清三种模式的名称，解释交给模式上下文与「图例」。
+ * 完整语义可以放进 `aria-label`（鼠标提示），视觉上不再占行。
+ */
 const MODE_OPTIONS = [
-  { value: 'free', label: '自由试摆', hint: '黑白随时切换，同色可连摆' },
-  { value: 'alternate', label: '黑白轮流', hint: '空盘黑先，落子后自动换色' },
-  { value: 'rule', label: '规则对局', hint: '独立盘面：自动轮流、提子、禁入、数子' },
-] as const satisfies readonly { value: BoardMode; label: string; hint: string }[];
+  { value: 'free', label: '自由试摆', title: '自由试摆：黑白随时切换，同色可连摆' },
+  { value: 'alternate', label: '黑白轮流', title: '黑白轮流：空盘黑先，落子后自动换色' },
+  { value: 'rule', label: '规则对局', title: '规则对局：独立盘面，自动轮流、提子、禁入、数子' },
+] as const satisfies readonly { value: BoardMode; label: string; title: string }[];
 
 const COLOR_OPTIONS = [
-  { value: 'black', label: '黑子', hint: '连续摆黑' },
-  { value: 'white', label: '白子', hint: '连续摆白' },
-] as const satisfies readonly { value: Color; label: string; hint: string }[];
+  { value: 'black', label: '黑子' },
+  { value: 'white', label: '白子' },
+] as const satisfies readonly { value: Color; label: string }[];
 
 const DISPLAY_OPTIONS = [
-  { value: 'full', label: '全盘势力', hint: '所有空点的当前偏向，叠加本手变化' },
-  { value: 'delta', label: '仅本手变化', hint: '只显示这一手造成的空点偏移' },
-  { value: 'hidden', label: '隐藏', hint: '只看棋子，先自己判断' },
-] as const satisfies readonly { value: DisplayMode; label: string; hint: string }[];
+  { value: 'full', label: '全盘势力' },
+  { value: 'delta', label: '仅本手变化' },
+  { value: 'hidden', label: '隐藏' },
+] as const satisfies readonly { value: DisplayMode; label: string }[];
 
 /** 空盘（规则对局无「本手之前」时用于比较变化）。 */
 const EMPTY_BOARD = createBoard([]);
@@ -116,21 +141,9 @@ const markDead = computed(() => isRule.value && rule.phase.value === 'finished')
 const rulePhase = computed<RulePhase>(() => rule.phase.value);
 
 const moveCount = computed(() => history.value.length);
-const displayedMoveCount = computed(() =>
-  isRule.value ? rule.actionCount.value : moveCount.value,
-);
 
+/** 试摆的最近一步（规则对局的读数由 `RuleControls` 自己给出）。 */
 const lastMoveLabel = computed(() => {
-  if (isRule.value) {
-    const action = rule.lastAction.value;
-    if (action === null) {
-      return null;
-    }
-    const color = action.color === 'black' ? '黑' : '白';
-    return action.index === null
-      ? `${color}方停一手`
-      : `${formatCoordinate(action.index)} ${color}`;
-  }
   const move = lastMove.value;
   if (move === null) {
     return null;
@@ -138,64 +151,33 @@ const lastMoveLabel = computed(() => {
   return `${formatCoordinate(move.index)} ${move.color === 'black' ? '黑' : '白'}`;
 });
 
-const colorLabel = computed(() => (currentColor.value === 'black' ? '黑子' : '白子'));
+/** 试摆的紧凑读数：手数与最近一步合成一行，不再单开局面卡。 */
+const positionLine = computed(
+  () => `${moveCount.value} 手 · 最近 ${lastMoveLabel.value ?? '尚未落子'}`,
+);
 
 /** 「黑」/「白」单字，用于「轮到黑」这类短语，避免读成「轮到黑子」。 */
 const colorShortLabel = computed(() => (currentColor.value === 'black' ? '黑' : '白'));
 
-/** 状态行与提示用的标签：轮流模式强调「轮到谁」，自由模式是「当前执子」。 */
-const colorStatusLabel = computed(() => (isAlternate.value ? '轮到' : '当前执子'));
-
 /** 轮流模式下的显眼提示；自由模式为空。 */
 const turnNotice = computed(() => (isAlternate.value ? `轮到${colorShortLabel.value}` : ''));
-
-/** 轮流模式下颜色由规则决定，按钮不再承诺「连续摆」。 */
-function colorOptionHint(option: (typeof COLOR_OPTIONS)[number]): string {
-  return isAlternate.value ? '轮流模式由规则决定' : option.hint;
-}
-
-const colorHint = computed(() =>
-  isAlternate.value
-    ? '轮流模式由规则决定，落子成功才换色。'
-    : '同色可以连续摆，不自动轮流。',
-);
-
-const displayLabel = computed(
-  () => DISPLAY_OPTIONS.find((option) => option.value === displayMode.value)?.label ?? '',
-);
-
-/** 本手变化中受影响（越过固定阈值）的空点数量，用于给出「这一手改变了多少」的粗略提示。 */
-const changedPointCount = computed(() => {
-  if (displayMode.value === 'hidden' || activeLastMove.value === null) {
-    return 0;
-  }
-  return countChangedPoints(activeMoveDelta.value);
-});
 
 /** 顶部的规则声明随模式变化，避免在规则对局里出现「不判提子」这种矛盾文案。 */
 const ruleCaveat = computed(() =>
   isRule.value
-    ? '规则对局：提子、禁入、简单劫生效；不判死活、双活，数子由玩家标死并确认'
-    : '试摆：自由 / 轮流均不判提子、禁入或打劫',
+    ? '规则对局：提子、禁入、简单劫生效；不判死活，数子由玩家标死确认'
+    : '试摆不判提子、禁入、打劫',
 );
 
-/** 棋盘与页脚的模式化交互说明。 */
+/** 棋盘下方的交互说明：键盘操作由棋盘自身的提示与 aria 说明给出，这里只说点击/右键。 */
 const boardHint = computed(() => {
   if (markDead.value) {
-    return '数子：点击棋子标记/取消整块死子（可键盘操作），确认计分后结果冻结。右键撤销上一手。';
+    return '数子：点击棋子标记/取消整块死子，确认计分后结果冻结。';
   }
   if (isRule.value) {
-    return '规则对局：点击交叉点落子，右键撤销一手（含停着），停一手按钮不计点但占手数。';
+    return '规则对局：点击交叉点落子，右键撤销一手（含停着）。';
   }
-  return '点击交叉点落子，右键撤销一手；键盘用方向键移动，Enter 或空格落子，Home 回到中心。';
-});
-
-/** 局面面板里的「轮到 / 当前执子」值，按模式取值。 */
-const turnDisplay = computed(() => {
-  if (isRule.value) {
-    return rulePhase.value === 'playing' ? turnText(rule.nextColor.value) : '数子阶段';
-  }
-  return isAlternate.value ? turnNotice.value : colorLabel.value;
+  return '点击交叉点落子，右键撤销一手。';
 });
 
 const boardAriaHint = computed(() =>
@@ -213,48 +195,44 @@ function onPlace(index: number): void {
     onRulePlace(index);
     return;
   }
-  // 落子提示必须说「刚下的颜色」：轮流模式下落子后 currentColor 已变成下一手。
-  const placedColor = currentColor.value;
   const outcome = place(index);
   if (outcome === 'ignored') {
     const color = board.value[index] ?? null;
-    notice.value =
+    reportProblem(
       color === null
         ? `${formatCoordinate(index)} 无法落子。`
-        : `${formatCoordinate(index)} 已有${color === 'black' ? '黑' : '白'}子，不能覆盖。`;
+        : `${formatCoordinate(index)} 已有${color === 'black' ? '黑' : '白'}子，不能覆盖。`,
+    );
     return;
   }
-  const placedLabel = placedColor === 'black' ? '黑子' : '白子';
-  notice.value = isAlternate.value
-    ? `已在 ${formatCoordinate(index)} 落下${placedLabel}，轮到${colorShortLabel.value}。`
-    : `已在 ${formatCoordinate(index)} 落下${placedLabel}。`;
+  // 成功落子不写 banner：轮到谁、手数与最近一步已经在棋盘旁和侧栏体现。
+  clearNotice();
 }
 
 /** 规则对局落子：失败原因直接来自规则引擎，并说清可怎么办。 */
 function onRulePlace(index: number): void {
-  const priorColor = rule.nextColor.value;
   const outcome = rule.place(index);
   if (!outcome.ok) {
-    notice.value = failureMessage(outcome.reason, index);
+    // 非法落子原因（占点/自杀/劫/已进入数子）保持第一眼可见。
+    reportProblem(failureMessage(outcome.reason, index));
     return;
   }
-  const color = priorColor === 'black' ? '黑子' : '白子';
-  notice.value = `已在 ${formatCoordinate(index)} 落下${color}，${turnText(rule.nextColor.value)}。`;
+  clearNotice();
 }
 
 /** 停一手：连续两次后进入数子，明确提示下一步该做什么。 */
 function onPass(): void {
-  const priorColor = rule.nextColor.value;
   const outcome: RuleOutcome = rule.pass();
   if (!outcome.ok) {
-    notice.value = failureMessage(outcome.reason);
+    reportProblem(failureMessage(outcome.reason));
     return;
   }
-  const color = priorColor === 'black' ? '黑方' : '白方';
-  notice.value =
-    rule.phase.value === 'finished'
-      ? `${color}停一手。双方连续停着，进入数子：请标死并确认计分。`
-      : `${color}停一手，${turnText(rule.nextColor.value)}。`;
+  // 进入数子是必须由玩家处理的转折，给一次可见提示；普通停着只更新界面状态。
+  if (rule.phase.value === 'finished') {
+    setNotice('双方连续停着，进入数子：请在棋盘上标死并确认计分。');
+    return;
+  }
+  clearNotice();
 }
 
 function onToggleDead(index: number): void {
@@ -263,32 +241,31 @@ function onToggleDead(index: number): void {
   }
   const color = rule.board.value[index] ?? null;
   if (color === null) {
-    notice.value = `${formatCoordinate(index)} 是空点，只能标记棋子。`;
+    reportProblem(`${formatCoordinate(index)} 是空点，只能标记棋子。`);
     return;
   }
-  const wasDead = rule.dead.value.has(index);
   if (!rule.toggleDead(index)) {
-    notice.value = '当前不能标记死子。';
+    reportProblem('当前不能标记死子。');
     return;
   }
-  notice.value = wasDead
-    ? `已取消 ${formatCoordinate(index)} 整块的死子标记。`
-    : `已标记 ${formatCoordinate(index)} 整块为死子。`;
+  // 死子数量在数子面板实时显示，这里不再逐步播报。
+  clearNotice();
 }
 
 function onConfirmScore(): void {
   if (!rule.confirmScoring()) {
-    notice.value = '只有双方连续停着后才能确认计分。';
+    reportProblem('只有双方连续停着后才能确认计分。');
     return;
   }
-  notice.value = '确认计分：结果已冻结，可返回修改死子或撤销最后一步。';
+  // 结论与「由玩家确认」标注由数子面板直接显示，不重复播报。
+  clearNotice();
 }
 
 function onReopenScore(): void {
   if (!rule.reopenScoring()) {
     return;
   }
-  notice.value = '已解除冻结，可继续标记死子；修改后需重新确认计分。';
+  clearNotice();
 }
 
 /** 棋盘右键与各「撤销一手」按钮共用：同样的守卫、同样的状态更新。 */
@@ -298,19 +275,14 @@ function onUndo(): void {
       return;
     }
     rule.undo();
-    notice.value =
-      rule.phase.value === 'playing'
-        ? `已撤销一步，${turnText(rule.nextColor.value)}。`
-        : '已撤销最后一步，死子标记与确认状态一并清理。';
+    clearNotice();
     return;
   }
   if (!canUndo.value) {
     return;
   }
   undo();
-  notice.value = isAlternate.value
-    ? `已撤销上一手，轮到${colorShortLabel.value}。`
-    : '已撤销上一手。';
+  clearNotice();
 }
 
 function onClear(): void {
@@ -319,16 +291,14 @@ function onClear(): void {
       return;
     }
     rule.clear();
-    notice.value = '规则对局已清空，空盘黑先。';
+    clearNotice();
     return;
   }
   if (!canClear.value) {
     return;
   }
   clear();
-  notice.value = isAlternate.value
-    ? `棋盘已清空，${turnNotice.value}。`
-    : '棋盘已清空。';
+  clearNotice();
 }
 
 function requestClear(): void {
@@ -349,41 +319,32 @@ function confirmClear(): void {
 }
 
 function onModeChange(next: BoardMode): void {
-  const changing = boardMode.value !== next;
   boardMode.value = next;
   if (next !== 'rule') {
     setMode(next);
   }
-  if (!changing) {
-    return;
-  }
-  const label = MODE_OPTIONS.find((option) => option.value === next)?.label ?? '';
-  if (next === 'rule') {
-    notice.value = `已切到${label}，独立盘面，${turnText(rule.nextColor.value)}。`;
-  } else if (next === 'alternate') {
-    notice.value = `已切到${label}，${turnNotice.value}。`;
-  } else {
-    notice.value = `已切到${label}，当前落${colorLabel.value}。`;
-  }
+  // 模式与状态行本身就是反馈，切换只用 aria-pressed 与状态变化体现。
+  clearNotice();
+  confirmingClear.value = false;
 }
 
 function onColorChange(color: Color): void {
   if (!setColor(color)) {
-    // 轮流模式下颜色由规则决定，按钮不覆盖规则。
-    notice.value = `轮流模式由规则决定落子颜色，${turnNotice.value}。`;
+    // 颜色由规则决定（防御性分支）：说明原因，不静默。
+    reportProblem(`轮流模式由规则决定落子颜色，${turnNotice.value}。`);
     return;
   }
-  notice.value = `现在落${color === 'black' ? '黑' : '白'}子。`;
+  clearNotice();
 }
 
 function onDisplayChange(mode: DisplayMode): void {
   setDisplayMode(mode);
-  notice.value = `显示：${DISPLAY_OPTIONS.find((option) => option.value === mode)?.label ?? ''}。`;
+  clearNotice();
 }
 
 function onToggleNumbers(): void {
   showNumbers.value = !showNumbers.value;
-  notice.value = showNumbers.value ? '已显示棋子手数。' : '已隐藏棋子手数。';
+  clearNotice();
 }
 
 // 盘面被清空或撤销后，确认条不应残留。
@@ -409,7 +370,7 @@ watch(boardMode, () => {
     <header class="masthead">
       <h1 class="masthead__title">19 路布局试摆板</h1>
       <p class="masthead__subtitle">
-        点交叉点落子，看看这一手让哪些空点的势力示意发生变化，再撤销试别的点；棋盘上右键即撤销。
+        点交叉点落子，看这一手让哪些空点的势力示意发生变化；右键撤销。
       </p>
       <ul class="masthead__caveats">
         <li class="caveat caveat--primary">势力示意，非地盘、非胜率，不判断死活</li>
@@ -440,38 +401,49 @@ watch(boardMode, () => {
       </section>
 
       <aside class="workspace__side" aria-label="控制与说明">
-        <section class="panel" aria-labelledby="mode-heading">
-          <h2 id="mode-heading" class="panel__title">模式</h2>
-          <div class="segmented" role="group" aria-labelledby="mode-heading">
+        <!--
+          唯一的播报点（全页仅此一处 aria-live）：放在侧栏最前，窄屏单列时
+          紧贴棋盘下方，非法落子原因第一眼可辨；成功步骤不写 banner。
+        -->
+        <p
+          v-if="notice"
+          class="notice"
+          :class="{ 'notice--error': noticeIsError }"
+          role="status"
+          aria-live="polite"
+        >
+          {{ notice }}
+        </p>
+
+        <!-- 模式：顶部并排短标签；差别的解释写进状态行与「图例」，不在按钮下逐条重复 -->
+        <section class="panel panel--compact" aria-labelledby="mode-heading">
+          <h2 id="mode-heading" class="visually-hidden">模式</h2>
+          <div class="tabs" role="group" aria-labelledby="mode-heading">
             <button
               v-for="option in MODE_OPTIONS"
               :key="option.value"
               type="button"
-              class="segmented__option"
-              :class="{ 'segmented__option--active': boardMode === option.value }"
+              class="tabs__option"
+              :class="{ 'tabs__option--active': boardMode === option.value }"
               :aria-pressed="boardMode === option.value"
+              :title="option.title"
               @click="onModeChange(option.value)"
             >
-              <span class="segmented__text">
-                <span class="segmented__label">{{ option.label }}</span>
-                <span class="segmented__hint">{{ option.hint }}</span>
-              </span>
+              {{ option.label }}
             </button>
           </div>
-          <p v-if="isRule" class="panel__hint">
-            规则对局与试摆使用各自独立的盘面：切回试摆看到的仍是原来的试摆棋子。
-          </p>
         </section>
 
-        <!-- 规则对局：轮到谁、停一手、撤销、清盘与局面读数 -->
-        <section v-if="isRule" class="panel" aria-labelledby="rule-heading">
+        <!-- 对局/操作：三种模式共用一块面板，读数压成一行 -->
+        <section class="panel panel--compact" aria-labelledby="play-heading">
+          <h2 id="play-heading" class="panel__title">{{ isRule ? '规则对局' : '对局' }}</h2>
           <RuleControls
+            v-if="isRule"
             :next-color="rule.nextColor.value"
             :action-count="rule.actionCount.value"
             :consecutive-passes="rule.consecutivePasses.value"
             :captures="rule.captures.value"
             :phase="rulePhase"
-            :dead-count="rule.deadCount.value"
             :last-action="rule.lastAction.value"
             :can-undo="rule.canUndo.value"
             :can-pass="rule.canPass.value"
@@ -480,49 +452,39 @@ watch(boardMode, () => {
             @undo="onUndo"
             @clear="onClear"
           />
-        </section>
 
-        <!-- 试摆：颜色与操作 -->
-        <template v-else>
-          <section class="panel" aria-labelledby="color-heading">
-            <h2 id="color-heading" class="panel__title">
-              {{ isAlternate ? '轮到谁' : '落子颜色' }}
-            </h2>
-            <p class="panel__hint">{{ colorHint }}</p>
-            <!-- 不设 role="status"：落子/撤销的 aria-live 通知已包含「轮到谁」，避免重复播报。 -->
-            <p v-if="isAlternate" class="turn-badge">
-              <span class="turn-badge__dot" :class="`turn-badge__dot--${currentColor}`" aria-hidden="true"></span>
-              <span class="turn-badge__text">{{ turnNotice }}</span>
-            </p>
-            <div class="segmented" role="group" aria-labelledby="color-heading">
-              <button
-                v-for="option in COLOR_OPTIONS"
-                :key="option.value"
-                type="button"
-                class="segmented__option"
-                :class="{ 'segmented__option--active': currentColor === option.value }"
-                :aria-pressed="currentColor === option.value"
-                :aria-disabled="isAlternate"
-                @click="onColorChange(option.value)"
-              >
-                <span class="segmented__dot" :class="`segmented__dot--${option.value}`" aria-hidden="true"></span>
-                <span class="segmented__text">
-                  <span class="segmented__label">{{ option.label }}</span>
-                  <span class="segmented__hint">{{ colorOptionHint(option) }}</span>
-                </span>
-              </button>
+          <template v-else>
+            <!-- 轮流模式：只呈现轮到谁，不再给一对禁用的颜色按钮 -->
+            <div v-if="isAlternate" class="turn-line">
+              <span class="stone-dot" :class="`stone-dot--${currentColor}`" aria-hidden="true"></span>
+              <span class="turn-line__text">{{ turnNotice }}</span>
+              <span class="turn-line__meta">{{ positionLine }}</span>
             </div>
-          </section>
+            <template v-else>
+              <h3 id="color-heading" class="field__label">落子颜色</h3>
+              <div class="tabs" role="group" aria-labelledby="color-heading">
+                <button
+                  v-for="option in COLOR_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  class="tabs__option"
+                  :class="{ 'tabs__option--active': currentColor === option.value }"
+                  :aria-pressed="currentColor === option.value"
+                  @click="onColorChange(option.value)"
+                >
+                  <span
+                    class="stone-dot"
+                    :class="`stone-dot--${option.value}`"
+                    aria-hidden="true"
+                  ></span>
+                  {{ option.label }}
+                </button>
+              </div>
+              <p class="panel__note">{{ positionLine }}</p>
+            </template>
 
-          <section class="panel" aria-labelledby="action-heading">
-            <h2 id="action-heading" class="panel__title">操作</h2>
             <div class="actions">
-              <button
-                type="button"
-                class="button"
-                :disabled="!canUndo"
-                @click="onUndo"
-              >
+              <button type="button" class="button" :disabled="!canUndo" @click="onUndo">
                 撤销一手
               </button>
               <button
@@ -551,11 +513,11 @@ watch(boardMode, () => {
                 <button type="button" class="button" @click="cancelClear">取消</button>
               </div>
             </div>
-          </section>
-        </template>
+          </template>
+        </section>
 
-        <!-- 中国数子：对局中折叠估算，终局标死后确认，未确认不宣布胜负 -->
-        <section v-if="isRule" class="panel" aria-labelledby="score-panel-heading">
+        <!-- 中国数子：仅规则对局；对局中折叠估算，终局标死后确认，未确认不宣布胜负 -->
+        <section v-if="isRule" class="panel panel--compact" aria-labelledby="score-panel-heading">
           <h2 id="score-panel-heading" class="visually-hidden">数子</h2>
           <AreaScorePanel
             :phase="rulePhase"
@@ -568,94 +530,51 @@ watch(boardMode, () => {
           />
         </section>
 
-        <section class="panel" aria-labelledby="numbers-heading">
-          <h2 id="numbers-heading" class="panel__title">手数</h2>
+        <!-- 棋盘显示：手数开关 + 三档势力视图，合成一块紧凑面板 -->
+        <section class="panel panel--compact" aria-labelledby="display-heading">
+          <h2 id="display-heading" class="panel__title">棋盘显示</h2>
+          <div class="display-row">
+            <h3 id="influence-heading" class="field__label">势力</h3>
+            <div class="tabs" role="group" aria-labelledby="influence-heading">
+              <button
+                v-for="option in DISPLAY_OPTIONS"
+                :key="option.value"
+                type="button"
+                class="tabs__option"
+                :class="{ 'tabs__option--active': displayMode === option.value }"
+                :aria-pressed="displayMode === option.value"
+                @click="onDisplayChange(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <!-- 名称恒定：「显示手数」由 aria-checked 表示开关状态，不随状态改名。 -->
           <button
             type="button"
-            class="switch"
+            class="switch switch--inline"
             role="switch"
             :aria-checked="showNumbers"
             aria-labelledby="numbers-label"
-            aria-describedby="numbers-hint"
             @click="onToggleNumbers"
           >
             <span class="switch__track" aria-hidden="true">
               <span class="switch__thumb"></span>
             </span>
-            <span class="switch__text">
-              <!-- 名称恒定：「显示手数」由 aria-checked 表示开关状态，不随状态改名。 -->
-              <span id="numbers-label" class="switch__label">显示手数</span>
-              <span id="numbers-hint" class="switch__hint">
-                在交叉点的棋子上显示手数；三种模式通用，被提的棋子不残留手数。
-              </span>
-            </span>
+            <span id="numbers-label" class="switch__label">显示手数</span>
           </button>
         </section>
 
-        <section class="panel" aria-labelledby="display-heading">
-          <h2 id="display-heading" class="panel__title">势力示意（独立功能）</h2>
-          <p class="panel__hint">
-            势力层与数子、手数无关：先「隐藏」自己判断，再打开对照。{{ isRule ? '规则对局中的势力层不参与计分。' : '' }}
-          </p>
-          <div class="segmented segmented--stacked" role="group" aria-labelledby="display-heading">
-            <button
-              v-for="option in DISPLAY_OPTIONS"
-              :key="option.value"
-              type="button"
-              class="segmented__option segmented__option--block"
-              :class="{ 'segmented__option--active': displayMode === option.value }"
-              :aria-pressed="displayMode === option.value"
-              @click="onDisplayChange(option.value)"
-            >
-              <span class="segmented__text">
-                <span class="segmented__label">{{ option.label }}</span>
-                <span class="segmented__hint">{{ option.hint }}</span>
-              </span>
-            </button>
-          </div>
-        </section>
-
-        <section class="panel" aria-labelledby="status-heading">
-          <h2 id="status-heading" class="panel__title">局面</h2>
-          <dl class="status">
-            <div class="status__row">
-              <dt class="status__label">手数{{ isRule ? '（含停着）' : '' }}</dt>
-              <dd class="status__value">{{ displayedMoveCount }}</dd>
-            </div>
-            <div class="status__row">
-              <dt class="status__label">最近一步</dt>
-              <dd class="status__value">{{ lastMoveLabel ?? '尚未落子' }}</dd>
-            </div>
-            <div class="status__row">
-              <dt class="status__label">
-                {{ isRule ? '轮到' : colorStatusLabel }}
-              </dt>
-              <dd class="status__value">
-                {{ turnDisplay }}
-              </dd>
-            </div>
-            <div class="status__row">
-              <dt class="status__label">视图</dt>
-              <dd class="status__value">{{ displayLabel }}</dd>
-            </div>
-            <div v-if="displayMode !== 'hidden'" class="status__row">
-              <dt class="status__label">本手改变</dt>
-              <dd class="status__value">
-                {{ activeLastMove === null ? '尚无' : `约 ${changedPointCount} 个空点` }}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        <section class="panel panel--legend" aria-labelledby="legend-heading">
-          <h2 id="legend-heading" class="visually-hidden">图例</h2>
+        <!-- 图例默认折叠：需要时能打开，日常不占侧栏高度 -->
+        <details class="legend-panel">
+          <summary class="legend-panel__summary">图例</summary>
           <BoardLegend
             :display-mode="displayMode"
             :rule-mode="isRule"
             :show-numbers="showNumbers"
             :mark-dead="markDead"
           />
-        </section>
+        </details>
       </aside>
     </main>
 
@@ -664,8 +583,6 @@ watch(boardMode, () => {
         纯前端本地计算，无账号、无上传、无 AI 应手。刷新后不保留局面。
       </p>
     </footer>
-
-    <p class="visually-hidden" role="status" aria-live="polite">{{ notice }}</p>
   </div>
 </template>
 
@@ -780,8 +697,9 @@ watch(boardMode, () => {
   box-shadow: var(--shadow-card);
 }
 
-.panel--legend {
-  gap: 0;
+.panel--compact {
+  gap: 8px;
+  padding: 12px 14px;
 }
 
 .panel__title {
@@ -791,111 +709,125 @@ watch(boardMode, () => {
   letter-spacing: 0.02em;
 }
 
-.panel__hint {
+/* 只在需要时出现的短说明（模式/读数），已合并进状态行时不重复。 */
+.panel__note {
   color: var(--color-text-faint);
   font-size: 12.5px;
   line-height: 1.5;
 }
 
-.segmented {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* 可见的状态反馈：只在实际有信息时出现，不占常态高度。 */
+.notice {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
-.segmented__option {
+/* 非法落子等原因用重色调，第一眼可辨认。 */
+.notice--error {
+  border-color: #d8a99b;
+  background: #faf0ec;
+  color: #6f3527;
+  font-weight: 600;
+}
+
+/* 并排短标签：模式、颜色与势力视图共用同一套按钮外观。 */
+.tabs {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tabs__option {
+  display: inline-flex;
+  gap: 6px;
+  flex: 1 1 auto;
   align-items: center;
-  width: 100%;
-  min-height: 52px;
-  padding: 9px 12px;
+  justify-content: center;
+  min-width: 4.5em;
+  min-height: 40px;
+  padding: 7px 10px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  text-align: left;
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
 }
 
-.segmented__option--active {
+.tabs__option:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tabs__option--active {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
   box-shadow: inset 0 0 0 1px var(--color-accent);
+  color: var(--color-accent-strong);
+  font-weight: 600;
 }
 
-.segmented__dot {
+.field__label {
+  color: var(--color-text-faint);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.display-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stone-dot {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
 }
 
-.segmented__dot--black {
+.stone-dot--black {
   background: var(--color-stone-black);
 }
 
-.segmented__dot--white {
+.stone-dot--white {
   border: 1.5px solid var(--color-stone-white-edge);
   background: var(--color-stone-white);
 }
 
-/* 轮流模式下颜色由规则决定：按钮变淡但仍可聚焦，点击只给出解释。 */
-.segmented__option[aria-disabled='true'] {
-  cursor: default;
-  opacity: 0.72;
-}
-
-.turn-badge {
+/* 轮流模式：一行给出轮到谁，右侧顺带手数与最近一步。 */
+.turn-line {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
   background: var(--color-accent-soft);
 }
 
-.turn-badge__dot {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-}
-
-.turn-badge__dot--black {
-  background: var(--color-stone-black);
-}
-
-.turn-badge__dot--white {
-  border: 1.5px solid var(--color-stone-white-edge);
-  background: var(--color-stone-white);
-}
-
-.turn-badge__text {
+.turn-line__text {
   color: var(--color-accent-strong);
   font-size: 15px;
   font-weight: 650;
+}
+
+.turn-line__meta {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.segmented__text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.segmented__label {
-  color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.segmented__hint {
-  color: var(--color-text-faint);
-  font-size: 12px;
-  line-height: 1.4;
+  text-align: right;
 }
 
 .actions {
@@ -1003,52 +935,67 @@ watch(boardMode, () => {
   margin-left: 18px;
 }
 
-.switch__text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
 .switch__label {
   color: var(--color-text);
   font-size: 14px;
   font-weight: 600;
 }
 
-.switch__hint {
+.switch--inline {
+  align-items: center;
+  min-height: 40px;
+  padding: 7px 10px;
+}
+
+.switch--inline .switch__track {
+  order: 2;
+  margin-top: 0;
+  margin-left: auto;
+}
+
+.switch--inline .switch__label {
+  flex: 1;
+  font-size: 13.5px;
+}
+
+/* 图例：原生 details，默认折叠；展开后沿用面板外观。 */
+.legend-panel {
+  position: relative;
+  padding: 12px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.legend-panel__summary {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.legend-panel__summary::-webkit-details-marker {
+  display: none;
+}
+
+.legend-panel__summary::after {
+  content: '展开';
+  float: right;
   color: var(--color-text-faint);
   font-size: 12px;
-  line-height: 1.4;
+  font-weight: 500;
 }
 
-.status {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-line);
-}
-
-.status__row {
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  align-items: baseline;
-}
-
-.status__label {
-  color: var(--color-text-faint);
-  font-size: 12.5px;
-}
-
-.status__value {
-  margin: 0;
+.legend-panel[open] .legend-panel__summary {
+  margin-bottom: 10px;
   color: var(--color-text);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+}
+
+.legend-panel[open] .legend-panel__summary::after {
+  content: '收起';
 }
 
 .app__footer {

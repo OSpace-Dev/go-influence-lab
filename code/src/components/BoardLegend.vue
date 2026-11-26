@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * 图例：说明势力层的颜色约定、本手变化描边、最近落子标记与免责声明。
+ * 图例：说明势力层的颜色约定、本手变化描边、最近落子标记与模式规则。
  *
  * 图例本身不含状态；它只描述当前视图里可能出现的记号，并按模式调整规则说明，
  * 避免在规则对局里声称「不判提子」这类矛盾文案。
+ * 它由父级的原生 `details` 默认折叠，日常不占侧栏高度，因此文案可以短、按需可说清。
  */
 
 import { computed } from 'vue';
@@ -25,31 +26,27 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 </script>
 
 <template>
-  <section class="legend" aria-labelledby="legend-title">
-    <h2 id="legend-title" class="legend__title">怎么看这张图</h2>
-
+  <section class="legend" aria-label="图例说明">
     <ul class="legend__list">
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--black" aria-hidden="true"></span>
-        <span><strong>偏黑的空点</strong>：蓝色实心小菱形，越大、颜色越明显，黑方影响越强。</span>
+        <span><strong>偏黑空点</strong>：蓝色实心菱形，越大越明显。</span>
       </li>
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--white" aria-hidden="true"></span>
-        <span><strong>偏白的空点</strong>：青绿色空心小菱形，越大、颜色越明显，白方影响越强。</span>
+        <span><strong>偏白空点</strong>：青绿空心菱形，越大越明显。</span>
       </li>
       <li v-if="showsInfluence" class="legend__item">
         <span class="legend__swatch legend__swatch--neutral" aria-hidden="true"></span>
-        <span>
-          <strong>虚线小环</strong>：双方影响接近。<strong>这不是安全地带</strong>，只说明这里暂时势均。
-        </span>
+        <span><strong>虚线小环</strong>：双方影响接近，不是安全地带。</span>
       </li>
       <li v-if="showsDelta" class="legend__item">
         <span class="legend__swatch legend__swatch--delta-black" aria-hidden="true"></span>
-        <span><strong>深色方框</strong>：本手之后这个空点更偏黑。</span>
+        <span><strong>深色方框</strong>：本手之后此处更偏黑。</span>
       </li>
       <li v-if="showsDelta" class="legend__item">
         <span class="legend__swatch legend__swatch--delta-white" aria-hidden="true"></span>
-        <span><strong>浅色方框</strong>：本手之后这个空点更偏白。</span>
+        <span><strong>浅色方框</strong>：本手之后此处更偏白。</span>
       </li>
       <li v-if="displayMode === 'hidden'" class="legend__item">
         <span class="legend__swatch legend__swatch--off" aria-hidden="true"></span>
@@ -57,41 +54,23 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
       </li>
       <li class="legend__item">
         <span class="legend__swatch legend__swatch--last" aria-hidden="true"></span>
-        <span>
-          <strong>最近落子</strong>：棋子中心的小点；<strong>显示手数时改为外圈</strong>，不遮住数字。
-          <template v-if="displayMode === 'delta'">本视图只显示这一手造成的空点偏移。</template>
-        </span>
+        <span><strong>最近落子</strong>：棋子中心小点；显示手数时改为外圈。</span>
       </li>
       <li v-if="showNumbers" class="legend__item">
         <span class="legend__swatch legend__swatch--number" aria-hidden="true">7</span>
-        <span>
-          <strong>手数</strong>：只标在现存棋子上；被提的棋子连同旧手数一起消失，
-          停着不占点但占一手。不是棋谱回放。
-        </span>
+        <span><strong>手数</strong>：只标在现存棋子上，被提的棋子不残留；停着占手数不占点。</span>
       </li>
       <li v-if="markDead" class="legend__item">
         <span class="legend__swatch legend__swatch--dead" aria-hidden="true"></span>
-        <span>
-          <strong>已标死</strong>：棋子变淡并打叉。点击棋子按整块切换，再点一次取消。
-        </span>
+        <span><strong>已标死</strong>：点击棋子按整块切换，再点取消。</span>
       </li>
     </ul>
 
-    <div class="legend__notes">
-      <p class="legend__note">
-        <strong>势力示意，非地盘、非胜率，不判断死活。</strong>
-        颜色面积不能给着法打分，净值接近零也不等于安全。
-      </p>
-      <p v-if="ruleMode" class="legend__note">
-        <strong>规则对局。</strong>
-        自动轮流，生效项：提子、禁占点、禁自杀、简单劫（不判全局同形）；不判死活、双活。
-        数子按中国规则估算，白贴 7.5，结果由玩家标死并确认。
-      </p>
-      <p v-else class="legend__note">
-        <strong>试摆，不判提子、禁入或打劫。</strong>
-        黑白可随时切换、同色可连摆，棋子不会因规则被提掉。
-      </p>
-    </div>
+    <p v-if="ruleMode" class="legend__note">
+      规则对局自动轮流：提子、禁占点、禁自杀、简单劫生效；不判死活与双活，数子按中国规则、白贴 7.5，
+      由玩家标死并确认。
+    </p>
+    <p v-else class="legend__note">试摆不判提子、禁入或打劫，棋子不会因规则被提掉。</p>
   </section>
 </template>
 
@@ -99,29 +78,22 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 .legend {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-.legend__title {
-  color: var(--color-text);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  gap: 10px;
 }
 
 .legend__list {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
 }
 
 .legend__item {
   display: flex;
-  gap: 10px;
+  gap: 9px;
   align-items: flex-start;
   color: var(--color-text-muted);
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .legend__item strong {
@@ -244,22 +216,9 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   transform: translate(-50%, -50%) rotate(-45deg);
 }
 
-.legend__notes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-line);
-}
-
 .legend__note {
   color: var(--color-text-muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.legend__note strong {
-  color: var(--color-accent-strong);
-  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 </style>

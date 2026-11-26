@@ -8,6 +8,8 @@
  *   由玩家确认。
  * - 死子由玩家在棋盘上标记，本面板只读不写；返回修改死子要解除冻结。
  * - 提子数只展示、不参与计分（中国规则），贴目固定 7.5 并标出。
+ *
+ * 文案克制：规则本身的必要说明只在这里出现一次，不再由侧栏其他面板复述。
  */
 
 import { computed, shallowRef } from 'vue';
@@ -62,16 +64,11 @@ const whiteRow = computed(() => row('白', 'white'));
   <section class="score" aria-labelledby="score-heading">
     <h2 id="score-heading" class="score__title">中国数子法</h2>
     <p class="score__meta">
-      活子 + 单色边界空点；白贴 {{ formatPoints(RULE_KOMI) }} 点（固定，不可调）；
-      提子数只展示，不计分。
+      活子 + 单色边界空点，白贴 {{ formatPoints(RULE_KOMI) }} 点（固定）；提子数只展示，不计分。
     </p>
 
     <!-- 对局中：只给几何估算，折叠展示，且不宣布胜者。 -->
     <template v-if="isPlaying">
-      <p class="score__warning score__warning--muted">
-        布局中的估算只按盘面几何计算，<strong>不代表实地，也不判断死活与胜负</strong>。
-        只有一色棋子时，全盘空区会被算给那一色，这仅用于核对数字。
-      </p>
       <button
         type="button"
         class="score__toggle"
@@ -82,40 +79,43 @@ const whiteRow = computed(() => row('白', 'white'));
         {{ estimateOpen ? '收起盘面估算' : '查看盘面估算（非胜负）' }}
       </button>
 
-      <dl v-if="estimateOpen" id="score-estimate" class="score__table">
-        <div class="score__row">
-          <dt class="score__label">黑</dt>
-          <dd class="score__value">
-            {{ formatPoints(estimate.black.stones) }} 子 +
-            {{ formatPoints(estimate.black.territory) }} 空 =
-            {{ formatPoints(estimate.black.total) }}
-          </dd>
-        </div>
-        <div class="score__row">
-          <dt class="score__label">白</dt>
-          <dd class="score__value">
-            {{ formatPoints(estimate.white.stones) }} 子 +
-            {{ formatPoints(estimate.white.territory) }} 空 +
-            贴 {{ formatPoints(estimate.komi) }} =
-            {{ formatPoints(estimate.white.total) }}
-          </dd>
-        </div>
-        <div class="score__row">
-          <dt class="score__label">未归属空点</dt>
-          <dd class="score__value">{{ estimate.neutral }}</dd>
-        </div>
-      </dl>
+      <template v-if="estimateOpen">
+        <p class="score__warning score__warning--muted">
+          估算只按盘面几何，<strong>不代表实地，不判断死活与胜负</strong>；只有一色棋子时全盘空区都会算给那色。
+        </p>
+        <dl id="score-estimate" class="score__table">
+          <div class="score__row">
+            <dt class="score__label">黑</dt>
+            <dd class="score__value">
+              {{ formatPoints(estimate.black.stones) }} 子 +
+              {{ formatPoints(estimate.black.territory) }} 空 =
+              {{ formatPoints(estimate.black.total) }}
+            </dd>
+          </div>
+          <div class="score__row">
+            <dt class="score__label">白</dt>
+            <dd class="score__value">
+              {{ formatPoints(estimate.white.stones) }} 子 +
+              {{ formatPoints(estimate.white.territory) }} 空 +
+              贴 {{ formatPoints(estimate.komi) }} =
+              {{ formatPoints(estimate.white.total) }}
+            </dd>
+          </div>
+          <div class="score__row">
+            <dt class="score__label">未归属空点</dt>
+            <dd class="score__value">{{ estimate.neutral }}</dd>
+          </div>
+        </dl>
+      </template>
     </template>
 
     <!-- 终局未确认：请玩家标死，不能把结果当结论。 -->
     <template v-if="isFinished">
       <p class="score__warning">
-        双方连续停着，进入数子。请先在棋盘上点击整块死子（可再次点击取消），
-        <strong>本工具不自动判断死活、双活等棋形</strong>。确认后结果将冻结。
+        双方连续停着，请在棋盘上点击整块死子（再点取消）。
+        <strong>死活与双活由你判断</strong>，确认计分后结果冻结。
       </p>
-      <p class="score__status" role="status">
-        已标死 <strong>{{ deadCount }}</strong> 子；修改死子后需要重新确认。
-      </p>
+      <p class="score__status" role="status">已标死 <strong>{{ deadCount }}</strong> 子；改动后需重新确认。</p>
 
       <dl class="score__table">
         <div class="score__row">
@@ -142,17 +142,14 @@ const whiteRow = computed(() => row('白', 'white'));
         确认计分
       </button>
       <p class="score__fineprint">
-        合计：黑 {{ formatPoints(score.black.total) }}，白
-        {{ formatPoints(score.white.total) }}（含贴目）。确认即以上述数字为准。
+        合计：黑 {{ formatPoints(score.black.total) }}，白 {{ formatPoints(score.white.total) }}（含贴目）。
       </p>
     </template>
 
     <!-- 已确认：结论永久带「由玩家确认」标注。 -->
     <template v-if="isConfirmed">
       <p class="score__verdict">{{ verdictText(score) }}</p>
-      <p class="score__confirmed-tag">
-        结果由玩家手动标死并确认，非自动裁决；不判死活、双活等特殊棋形。
-      </p>
+      <p class="score__status">结果由玩家标死并确认，非自动裁决。</p>
 
       <dl class="score__table">
         <div class="score__row">
@@ -162,10 +159,6 @@ const whiteRow = computed(() => row('白', 'white'));
         <div class="score__row">
           <dt class="score__label">白</dt>
           <dd class="score__value">{{ whiteRow.value }}</dd>
-        </div>
-        <div class="score__row">
-          <dt class="score__label">贴目</dt>
-          <dd class="score__value">{{ formatPoints(score.komi) }}</dd>
         </div>
         <div class="score__row">
           <dt class="score__label">未归属空点</dt>
@@ -190,7 +183,7 @@ const whiteRow = computed(() => row('白', 'white'));
 .score {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .score__title {
@@ -207,7 +200,7 @@ const whiteRow = computed(() => row('白', 'white'));
 }
 
 .score__warning {
-  padding: 10px 12px;
+  padding: 9px 11px;
   border: 1px solid #d8a99b;
   border-radius: var(--radius-sm);
   background: #faf0ec;
@@ -228,8 +221,8 @@ const whiteRow = computed(() => row('白', 'white'));
 
 .score__toggle {
   align-self: flex-start;
-  min-height: 38px;
-  padding: 7px 12px;
+  min-height: 36px;
+  padding: 6px 11px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
@@ -252,9 +245,9 @@ const whiteRow = computed(() => row('白', 'white'));
 .score__table {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
-  padding: 10px 0;
+  padding: 8px 0;
   border-top: 1px solid var(--color-line);
   border-bottom: 1px solid var(--color-line);
 }
@@ -291,17 +284,6 @@ const whiteRow = computed(() => row('白', 'white'));
   font-variant-numeric: tabular-nums;
 }
 
-.score__confirmed-tag {
-  padding: 8px 12px;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
 .score__fineprint {
   color: var(--color-text-faint);
   font-size: 12px;
@@ -309,13 +291,13 @@ const whiteRow = computed(() => row('白', 'white'));
 }
 
 .button {
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
 }

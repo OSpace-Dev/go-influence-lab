@@ -80,6 +80,27 @@ export function turnText(color: Color): string {
   return `轮到${COLOR_TEXT[color]}`;
 }
 
+/** 规则对局单行读数所需的原始数值，全部由调用方从会话读取。 */
+export type RuleStatsInput = Readonly<{
+  actionCount: number;
+  lastAction: RuleAction | null;
+  captures: Readonly<Record<Color, number>>;
+  consecutivePasses: number;
+}>;
+
+/**
+ * 规则对局的紧凑读数：手数（含停着）、最近一步、提子、连续停着合成一行，
+ * 省掉侧栏的多行表格。已标死子数由数子面板负责，不在这里重复。
+ */
+export function ruleStatsText(input: RuleStatsInput): string {
+  return [
+    `${input.actionCount} 手（含停着）`,
+    `最近 ${actionLabel(input.lastAction)}`,
+    `提子 黑 ${input.captures.black} / 白 ${input.captures.white}`,
+    `连续停着 ${input.consecutivePasses}`,
+  ].join(' · ');
+}
+
 /** 计分值显示：整数不带小数点，半目保留一位。 */
 export function formatPoints(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
