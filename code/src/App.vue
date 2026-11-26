@@ -24,6 +24,12 @@ import { createBoard, formatCoordinate } from './domain/board';
 import { calculateInfluence, calculateMoveDelta } from './domain/influence';
 import { failureMessage, type RulePhase } from './ui/rulePresentation';
 import type { DisplayMode } from './ui/presentation';
+import {
+  DEFAULT_STONE_STYLE,
+  STONE_STYLES,
+  isStoneStyle,
+  type StoneStyle,
+} from './ui/stoneStyle';
 
 /** 界面层的三种模式：规则对局使用独立会话，不与试摆共用历史。 */
 type BoardMode = 'free' | 'alternate' | 'rule';
@@ -99,6 +105,18 @@ function clearNotice(): void {
 
 /** 手数开关：三种模式共用，默认关闭以保持原盘面观感。 */
 const showNumbers = shallowRef(false);
+
+/**
+ * 棋子外观：三种模式与 A/B 试下共用同一个设置在组件级 ref 中，
+ * 切换只改渲染，不重写任何会话状态；不做本地持久化。
+ */
+const stoneStyle = shallowRef<StoneStyle>(DEFAULT_STONE_STYLE);
+
+const STONE_STYLE_OPTIONS = STONE_STYLES.map((style) => ({
+  value: style.id,
+  label: style.label,
+  description: style.description,
+}));
 
 /**
  * 顶部并排短标签：只保留能分清三种模式的名称，解释交给模式上下文与「图例」。
@@ -454,6 +472,16 @@ function onToggleNumbers(): void {
   clearNotice();
 }
 
+/** 原生 `select` 的取值先校验再收敛，未知值不改任何东西。 */
+function onStoneStyleChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement | null)?.value;
+  if (!isStoneStyle(value) || value === stoneStyle.value) {
+    return;
+  }
+  stoneStyle.value = value;
+  clearNotice();
+}
+
 // 盘面被清空或撤销后，确认条不应残留。
 watch(
   () => (isRule.value ? rule.canClear.value : canClear.value),
@@ -499,6 +527,7 @@ watch(boardMode, () => {
           :show-numbers="showNumbers"
           :dead="activeDead"
           :mark-dead="markDead"
+          :stone-style="stoneStyle"
           :hint="boardHint"
           :aria-hint="boardAriaHint"
           @place="onPlace"
@@ -685,6 +714,25 @@ watch(boardMode, () => {
                 {{ option.label }}
               </button>
             </div>
+          </div>
+          <!-- 棋子外观：紧凑一行，原生 select 在窄侧栏里也不挤 -->
+          <div class="display-row">
+            <label class="field__label" for="stone-style">棋子</label>
+            <select
+              id="stone-style"
+              class="select"
+              :value="stoneStyle"
+              @change="onStoneStyleChange"
+            >
+              <option
+                v-for="option in STONE_STYLE_OPTIONS"
+                :key="option.value"
+                :value="option.value"
+                :title="option.description"
+              >
+                {{ option.label }}
+              </option>
+            </select>
           </div>
           <!-- 名称恒定：「显示手数」由 aria-checked 表示开关状态，不随状态改名。 -->
           <button
@@ -924,6 +972,22 @@ watch(boardMode, () => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* 原生下拉：窄侧栏里占满一行，触屏尺寸与按钮一致。 */
+.select {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13.5px;
+}
+
+.select:hover {
+  border-color: var(--color-accent);
 }
 
 .stone-dot {

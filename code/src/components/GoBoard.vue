@@ -6,7 +6,7 @@
  * 落子意图通过 `place` 事件向上抛出，自身不改写任何棋局状态。
  */
 
-import { computed, shallowRef, useTemplateRef } from 'vue';
+import { computed, shallowRef, useId, useTemplateRef } from 'vue';
 
 import { useElementSize } from '../composables/useElementSize';
 import type { Board, Color, Move } from '../domain/board';
@@ -30,6 +30,13 @@ import {
   type DeltaMark,
   type InfluenceMark,
 } from '../ui/presentation';
+import {
+  DEFAULT_STONE_STYLE,
+  STONE_COLORS,
+  stoneStyleDefinition,
+  type StoneFinish,
+  type StoneStyle,
+} from '../ui/stoneStyle';
 
 const props = defineProps<{
   board: Board;
@@ -57,6 +64,11 @@ const props = defineProps<{
    * 只为规则对局计分阶段开启，其他模式点棋子仍不做事。
    */
   markDead?: boolean;
+  /**
+   * 棋子外观；只影响棋子填充/描边，不改变几何、手数、记号或势力。
+   * 三种模式与 A/B 试下共用父级的同一个设置，切换不动盘面。
+   */
+  stoneStyle?: StoneStyle;
 }>();
 
 const emit = defineEmits<{
@@ -86,6 +98,76 @@ const frameSize = useElementSize(frameRef);
 
 const STONE_RADIUS = 13.4;
 const HIT_RADIUS = CELL_SIZE / 2;
+
+/**
+ * 渐变 id 前缀：同页可能有多个棋盘实例（或未来的预览），
+ * 用 `useId()` 生成唯一前缀，避免 `<defs>` 互相覆盖。
+ */
+const gradientIdPrefix = useId();
+
+const stoneStyleDef = computed(() =>
+  stoneStyleDefinition(props.stoneStyle ?? DEFAULT_STONE_STYLE),
+);
+
+type StoneGradient = Readonly<{
+  color: Color;
+  id: string;
+  finish: StoneFinish & { gradient: NonNullable<StoneFinish['gradient']> };
+}>;
+
+/** 需要渲染的径向渐变；素面样式没有渐变，`<defs>` 整体不输出。 */
+const stoneGradients = computed<readonly StoneGradient[]>(() => {
+  const definition = stoneStyleDef.value;
+  const result: StoneGradient[] = [];
+  for (const color of STONE_COLORS) {
+    const finish = definition[color];
+    if (finish.gradient === null) {
+      continue;
+    }
+    result.push({
+      color,
+      id: `${gradientIdPrefix}-stone-${color}`,
+      finish: { ...finish, gradient: finish.gradient },
+    });
+  }
+  return result;
+});
+
+/**
+ * 棋子填充：有渐变时绑定 `url(#id)`，素面样式返回 `null` 交回 CSS 令牌。
+ * 用内联样式而不是覆盖类名，`fill` 优先级高于 scoped CSS 的 `.stone--black` 等规则，
+ * 同时保留这些选择器（以及 `.stone--dead` 的透明度、手势光标等）不变。
+ */
+const stoneFills = computed<Readonly<Partial<Record<Color, string>>>>(() => {
+  const fills: Partial<Record<Color, string>> = {};
+  for (const gradient of stoneGradients.value) {
+    fills[gradient.color] = `url(#${gradient.id})`;
+  }
+  return fills;
+});
+
+/** 描边颜色同理：渐变样式用自己的边缘色，素面样式沿用 CSS。 */
+const stoneEdges = computed<Readonly<Partial<Record<Color, string>>>>(() => {
+  const edges: Partial<Record<Color, string>> = {};
+  for (const gradient of stoneGradients.value) {
+    edges[gradient.color] = gradient.finish.edge;
+  }
+  return edges;
+});
+
+/** 单个棋子的内联样式：只写填充与描边，其余表现全部留给 CSS。 */
+function stonePaintStyle(stone: StoneView): Record<string, string> | undefined {
+  const paint: Record<string, string> = {};
+  const fill = stoneFills.value[stone.color];
+  const edge = stoneEdges.value[stone.color];
+  if (fill !== undefined) {
+    paint.fill = fill;
+  }
+  if (edge !== undefined) {
+    paint.stroke = edge;
+  }
+  return Object.keys(paint).length > 0 ? paint : undefined;
+}
 
 /** 静态几何只计算一次。 */
 const LINES = gridLines();
@@ -364,6 +446,26 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             rx="10"
           />
 
+          <!-- 棋子材质：径向渐变（素面样式不生成）；id 带实例前缀，避免多棋盘互撞 -->
+          <defs v-if="stoneGradients.length > 0">
+            <radialGradient
+              v-for="gradient in stoneGradients"
+              :id="gradient.id"
+              :key="gradient.id"
+              :fx="gradient.finish.gradient.fx"
+              :fy="gradient.finish.gradient.fy"
+              :r="gradient.finish.gradient.radius"
+              gradientUnits="objectBoundingBox"
+            >
+              <stop
+                v-for="stop in gradient.finish.gradient.stops"
+                :key="`${gradient.id}-${stop.offset}`"
+                :offset="stop.offset"
+                :stop-color="stop.color"
+              />
+            </radialGradient>
+          </defs>
+
           <!-- 网格 -->
           <g class="board__grid" aria-hidden="true">
             <line
@@ -447,7 +549,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             />
           </g>
 
-          <!-- 棋子（死子变淡并加叉） -->
+          <!-- 棋子（死子变淡并加叉）；填充由所选样式决定，类名与其余样式不变 -->
           <g class="stones">
             <circle
               v-for="stone in stones"
@@ -460,6 +562,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
                 `stone--${stone.color}`,
                 { 'stone--dead': stone.dead },
               ]"
+              :style="stonePaintStyle(stone)"
             />
           </g>
 
