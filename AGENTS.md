@@ -16,6 +16,17 @@
 - 桌面优先，手机后续验证。
 - 应用代码在 `code/`，采用 Vue 3、TypeScript、Vite 和 SVG；运行命令见 `README.md`。棋盘与势力计算放在不依赖 Vue 的领域模块。
 
+## Git 提交身份
+
+本仓库用 GitHub 账号 `OSpace-Dev` 提交。新克隆后请在仓库根目录设置，避免使用全局个人邮箱：
+
+```bash
+git config --local user.name "OSpace-Dev"
+git config --local user.email "7437107+OSpace-Dev@users.noreply.github.com"
+```
+
+远程仓库：`git@github.com:OSpace-Dev/go-influence-lab.git`。
+
 ## 目录职责
 
 - `docs/`：项目自有文档，按类型分目录。

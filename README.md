@@ -1,8 +1,12 @@
-# 围棋布局训练工具
+# 手·势 / Go Influence Lab
+
+一个围棋学习与探索工具，帮助棋手理解落子如何改变局面，培养对棋形、势力和全局的判断。
+
+A tool for learning and exploring Go, designed to help players understand how moves shape the board and build intuition for shape, influence, and whole-board play.
 
 纯前端 Web 的 19 路围棋布局训练工具：可自由试摆、黑白轮流试摆或开启独立规则对局；右键棋盘可撤销。规则对局支持提子、禁入、简单劫、停着和数子，三个模式均可显示棋子手数。
 
-**当前状态：首版为纯前端原型。** Git 仓库已在本地初始化，尚未配置远程地址。
+**当前状态：首版为纯前端原型。**
 
 ## 本地运行
 
