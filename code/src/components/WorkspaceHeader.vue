@@ -13,11 +13,13 @@ export type WorkspaceMode = 'free' | 'alternate' | 'rule';
 const props = defineProps<{
   mode: WorkspaceMode;
   guideOpen: boolean;
+  studyActive?: boolean;
 }>();
 
 const emit = defineEmits<{
   'update:mode': [mode: WorkspaceMode];
   toggleGuide: [];
+  openStudy: [];
 }>();
 
 const MODE_OPTIONS = [
@@ -96,6 +98,33 @@ const modeSummary = computed(() => {
     </nav>
 
     <div class="topbar__right">
+      <button
+        type="button"
+        class="study-trigger"
+        :class="{ 'study-trigger--active': studyActive }"
+        :aria-pressed="studyActive"
+        title="进入独立的 19 路原创教学棋例研习工作区（保留当前盘面）"
+        @click="emit('openStudy')"
+      >
+        <svg class="study-trigger__icon" viewBox="0 0 18 18" aria-hidden="true">
+          <path
+            d="M3.2 4.2A1.7 1.7 0 0 1 4.9 2.5h3.5a2.3 2.3 0 0 1 2.3 2.3v10.2a1.7 1.7 0 0 0-1.7-1.7H4.9a1.7 1.7 0 0 1-1.7-1.7V4.2Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.45"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M14.8 4.2a1.7 1.7 0 0 0-1.7-1.7H9.6a2.3 2.3 0 0 0-2.3 2.3v10.2a1.7 1.7 0 0 1 1.7-1.7h4.1a1.7 1.7 0 0 0 1.7-1.7V4.2Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.45"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span class="study-trigger__label">棋谱研习</span>
+      </button>
+
       <span
         class="disclaimer-pill"
         title="势力层仅按固定衰减尺度示意周围影响，不代表实地目数或 AI 胜率"
@@ -315,6 +344,44 @@ const modeSummary = computed(() => {
   height: 6px;
   border-radius: 50%;
   background: var(--color-accent);
+  flex: none;
+}
+
+.study-trigger {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.study-trigger:hover {
+  border-color: var(--color-info);
+  background: rgb(78 197 181 / 22%);
+  color: var(--color-text);
+}
+
+.study-trigger--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.study-trigger__icon {
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 

@@ -1,4 +1,4 @@
-import { BOARD_SIZE, POINT_COUNT, createBoard, type Board, type Color } from './board';
+import { BOARD_SIZE, POINT_COUNT, type Board, type Color } from './board';
 
 export type RuleAction = Readonly<{ color: Color; index: number | null }>;
 
@@ -90,12 +90,44 @@ export function playFreeAction(
   };
 }
 
-export function createRulePosition(): RulePosition {
-  const board = createBoard([]);
+/** 开局摆子（让子棋或题解式初局）；序号必须唯一且不重叠。 */
+export type RuleSetup = Readonly<{
+  black?: readonly number[];
+  white?: readonly number[];
+  /** 即将落下的一方；缺省为黑先。 */
+  nextColor?: Color;
+}>;
+
+/**
+ * 创建初始局面（默认空盘黑先）。
+ *
+ * 传入 `setup` 时在空盘上摆放指定棋子（棋谱导入的让子/摆子初局），
+ * 摆子不计入手数、不产生提子，`numbers` 一律为 `null`（摆子没有手数）。
+ * 摆子越界或重复一律抛错，不做静默修正。
+ */
+export function createRulePosition(setup?: RuleSetup): RulePosition {
+  const board: (Color | null)[] = new Array<Color | null>(POINT_COUNT).fill(null);
+
+  const placeSetup = (indices: readonly number[] | undefined, color: Color): void => {
+    for (const index of indices ?? []) {
+      if (!isValidIndex(index)) {
+        throw new RangeError(`摆子交叉点越界或非整数：${String(index)}`);
+      }
+      if (board[index] !== null) {
+        throw new RangeError(`摆子重复落在同一交叉点：${String(index)}`);
+      }
+      board[index] = color;
+    }
+  };
+
+  placeSetup(setup?.black, 'black');
+  placeSetup(setup?.white, 'white');
+
+  const frozen = Object.freeze(board);
   return Object.freeze({
-    board,
-    numbers: Object.freeze(board.map(() => null)),
-    nextColor: 'black',
+    board: frozen,
+    numbers: Object.freeze(frozen.map(() => null)),
+    nextColor: setup?.nextColor ?? 'black',
     captures: Object.freeze({ black: 0, white: 0 }),
     consecutivePasses: 0,
     actionCount: 0,
@@ -104,11 +136,24 @@ export function createRulePosition(): RulePosition {
   });
 }
 
-export function playRuleAction(
+export type RuleActionOutcome =
+  | { ok: true; position: RulePosition }
+  | { ok: false; reason: 'invalid' | 'occupied' | 'suicide' | 'ko' | 'finished' };
+
+/**
+ * 规则裁定的唯一实现。
+ *
+ * `allowAfterTwoPasses` 只影响「连续两次停着后是否继续接受行动」这一道闸门，
+ * 提子、禁入、简单劫的裁定完全共用；对局模式保持原语义，棋谱回放显式放开。
+ */
+function applyRuleAction(
   position: RulePosition,
   index: number | null,
-): { ok: true; position: RulePosition } | { ok: false; reason: 'invalid' | 'occupied' | 'suicide' | 'ko' | 'finished' } {
-  if (position.consecutivePasses >= 2) return { ok: false, reason: 'finished' };
+  allowAfterTwoPasses: boolean,
+): RuleActionOutcome {
+  if (!allowAfterTwoPasses && position.consecutivePasses >= 2) {
+    return { ok: false, reason: 'finished' };
+  }
 
   const color = position.nextColor;
   const nextColor = color === 'black' ? 'white' : 'black';
@@ -168,4 +213,28 @@ export function playRuleAction(
       koReference: position.board,
     }),
   };
+}
+
+/** 对局落子：连续两次停着后进入终局，不再接受行动。 */
+export function playRuleAction(position: RulePosition, index: number | null): RuleActionOutcome {
+  return applyRuleAction(position, index, false);
+}
+
+/**
+ * 棋谱回放落子：提子/禁入/简单劫的裁定与 `playRuleAction` 完全一致，
+ * 但不因连续两次停着而拒收后续手，以便忠实回放真实的终局停着与收单官。
+ *
+ * `color` 为棋谱声明的执子方：棋谱是权威记录，回放按声明颜色落子而不是
+ * 闸门式地照轮次色落子（轮次不一致由调用方自行告知用户）。
+ */
+export function playRecordAction(
+  position: RulePosition,
+  index: number | null,
+  color?: Color,
+): RuleActionOutcome {
+  const base =
+    color === undefined || color === position.nextColor
+      ? position
+      : Object.freeze({ ...position, nextColor: color });
+  return applyRuleAction(base, index, true);
 }

@@ -10,6 +10,8 @@
 import { onBeforeUnmount, onMounted } from 'vue';
 
 export interface WorkspaceShortcutHandlers {
+  /** 是否启用快捷键；传入返回 false 的 getter 可在切出原工作区（如棋谱研习）时隔离误触。 */
+  enabled?: () => boolean;
   undo: () => void;
   toggleColor: () => void;
   cycleDisplay: () => void;
@@ -34,6 +36,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useWorkspaceShortcuts(handlers: WorkspaceShortcutHandlers): void {
   function onKeydown(event: KeyboardEvent): void {
+    if (handlers.enabled && !handlers.enabled()) {
+      return;
+    }
     if (event.defaultPrevented || isEditableTarget(event.target)) {
       return;
     }

@@ -17,6 +17,7 @@ import ForceBalancePanel from './components/ForceBalancePanel.vue';
 import GoBoard from './components/GoBoard.vue';
 import MoveComparisonPanel from './components/MoveComparisonPanel.vue';
 import RuleControls from './components/RuleControls.vue';
+import StudyWorkspace from './components/StudyWorkspace.vue';
 import WorkspaceHeader, { type WorkspaceMode } from './components/WorkspaceHeader.vue';
 import { useFitViewport } from './composables/useFitViewport';
 import { useGameSession } from './composables/useGameSession';
@@ -63,6 +64,29 @@ const isComparing = comparison.active;
 const boardMode = shallowRef<WorkspaceMode>('free');
 const isRule = computed(() => boardMode.value === 'rule');
 const isAlternate = computed(() => boardMode.value === 'alternate');
+
+/** 独立棋谱研习工作区开关：切入时冻结并隐藏原会话，返回时原模式与盘面原样保留。 */
+const studyOpen = shallowRef(false);
+
+const returnModeLabel = computed(() => {
+  if (boardMode.value === 'rule') {
+    return '规则对局';
+  }
+  if (boardMode.value === 'alternate') {
+    return '黑白轮流';
+  }
+  return '自由试摆';
+});
+
+function openStudy(): void {
+  guideOpen.value = false;
+  confirmingClear.value = false;
+  studyOpen.value = true;
+}
+
+function exitStudy(): void {
+  studyOpen.value = false;
+}
 
 const fitViewport = useFitViewport();
 
@@ -483,6 +507,7 @@ function closeGuide(): void {
 }
 
 useWorkspaceShortcuts({
+  enabled: () => !studyOpen.value,
   undo: onUndo,
   toggleColor: () => {
     if (boardMode.value === 'free' && !isComparing.value) {
@@ -533,17 +558,28 @@ watch(boardMode, () => {
 </script>
 
 <template>
-  <div class="studio">
+  <div class="studio" :class="{ 'studio--study': studyOpen }">
     <a class="studio__skip" href="#board-region">跳到棋盘</a>
 
-    <WorkspaceHeader
-      :mode="boardMode"
-      :guide-open="guideOpen"
-      @update:mode="onModeChange"
-      @toggle-guide="toggleGuide"
+    <StudyWorkspace
+      v-if="studyOpen"
+      :fit-height="fitViewport"
+      :stone-style="stoneStyle"
+      :return-label="returnModeLabel"
+      @exit="exitStudy"
     />
 
-    <main class="workspace">
+    <template v-else>
+      <WorkspaceHeader
+        :mode="boardMode"
+        :guide-open="guideOpen"
+        :study-active="studyOpen"
+        @update:mode="onModeChange"
+        @toggle-guide="toggleGuide"
+        @open-study="openStudy"
+      />
+
+      <main class="workspace">
       <!-- 左侧核心舞台：快捷操控条 + 19 路棋盘主视觉 -->
       <section id="board-region" class="stage" aria-labelledby="board-heading">
         <h2 id="board-heading" class="visually-hidden">棋盘工作区</h2>
@@ -836,6 +872,7 @@ watch(boardMode, () => {
         </p>
       </aside>
     </main>
+    </template>
 
     <!-- 渐进式引导与图例抽屉：桌面右侧滑出 / 移动端覆盖层，不占日常侧栏高度 -->
     <div v-if="guideOpen" class="drawer-backdrop" @click.self="closeGuide">
@@ -1522,6 +1559,10 @@ watch(boardMode, () => {
     gap: 12px;
     padding: 12px 18px 14px;
     overflow: hidden;
+  }
+
+  .studio--study {
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .workspace {
