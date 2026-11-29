@@ -12,6 +12,7 @@ import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
 import AreaScorePanel from './components/AreaScorePanel.vue';
 import BoardLegend from './components/BoardLegend.vue';
+import ForceBalancePanel from './components/ForceBalancePanel.vue';
 import GoBoard from './components/GoBoard.vue';
 import MoveComparisonPanel from './components/MoveComparisonPanel.vue';
 import RuleControls from './components/RuleControls.vue';
@@ -19,6 +20,7 @@ import { useFitViewport } from './composables/useFitViewport';
 import { useGameSession } from './composables/useGameSession';
 import { useMoveComparison } from './composables/useMoveComparison';
 import { useRuleGame, type RuleOutcome } from './composables/useRuleGame';
+import { summarizeInfluence } from './ui/influenceSummary';
 import type { Color } from './domain/board';
 import { createBoard, formatCoordinate } from './domain/board';
 import { calculateInfluence, calculateMoveDelta } from './domain/influence';
@@ -45,6 +47,7 @@ const {
   moveDelta,
   canUndo,
   canClear,
+  captures,
   setMode,
   setColor,
   setDisplayMode,
@@ -124,7 +127,7 @@ const STONE_STYLE_OPTIONS = STONE_STYLES.map((style) => ({
  */
 const MODE_OPTIONS = [
   { value: 'free', label: '自由试摆', title: '自由试摆：黑白随时切换，同色可连摆' },
-  { value: 'alternate', label: '黑白轮流', title: '黑白轮流：空盘黑先，落子后自动换色' },
+  { value: 'alternate', label: '黑白轮流', title: '黑白轮流：空盘黑先、自动换色；提子、禁入、简单劫生效' },
   { value: 'rule', label: '规则对局', title: '规则对局：独立盘面，自动轮流、提子、禁入、数子' },
 ] as const satisfies readonly { value: BoardMode; label: string; title: string }[];
 
@@ -175,6 +178,12 @@ const activeMoveDelta = computed(() => {
   }
   return isRule.value ? ruleMoveDelta.value : moveDelta.value;
 });
+
+/**
+ * 双方的势力汇总读数：常驻显示，三种模式与 A/B 试下共用同一模型。
+ * 与棋盘同源——读的是同一帧的盘面与势力数组，绝不重算。
+ */
+const forceSummary = computed(() => summarizeInfluence(activeBoard.value, activeInfluence.value));
 const activeLastMove = computed(() => {
   if (isComparing.value) {
     return comparison.lastMove.value;
@@ -218,11 +227,15 @@ const colorShortLabel = computed(() => (currentColor.value === 'black' ? '黑' :
 const turnNotice = computed(() => (isAlternate.value ? `轮到${colorShortLabel.value}` : ''));
 
 /** 顶部的规则声明随模式变化，避免在规则对局里出现「不判提子」这种矛盾文案。 */
-const ruleCaveat = computed(() =>
-  isRule.value
-    ? '规则对局：提子、禁入、简单劫生效；不判死活，数子由玩家标死确认'
-    : '试摆不判提子、禁入、打劫',
-);
+const ruleCaveat = computed(() => {
+  if (isRule.value) {
+    return '规则对局：提子、禁入、简单劫生效；不判死活，数子由玩家标死确认';
+  }
+  if (isAlternate.value) {
+    return '黑白轮流：提子、禁入、简单劫生效；不判死活，不判全局同形';
+  }
+  return '试摆不判提子、禁入、打劫';
+});
 
 /** 棋盘下方的交互说明：键盘操作由棋盘自身的提示与 aria 说明给出，这里只说点击/右键。 */
 const boardHint = computed(() => {
@@ -235,6 +248,9 @@ const boardHint = computed(() => {
   if (isRule.value) {
     return '规则对局：点击交叉点落子，右键撤销一手（含停着）。';
   }
+  if (isAlternate.value) {
+    return '黑白轮流：点击交叉点落子（提子、禁入、简单劫生效），右键撤销一手。';
+  }
   return '点击交叉点落子，右键撤销一手。';
 });
 
@@ -243,7 +259,9 @@ const boardAriaHint = computed(() =>
     ? 'A/B 试下：用方向键移动焦点，Enter 或空格放置当前槽候选，右键清除本槽。'
     : markDead.value
       ? '数子阶段：用方向键移动焦点，Enter 或空格切换该棋子整块死子；右键撤销上一手。'
-      : '用方向键移动焦点，Enter 或空格落子，右键撤销一手。',
+      : isAlternate.value
+        ? '黑白轮流：用方向键移动焦点，Enter 或空格落子，右键撤销一手；提子、禁入、简单劫生效。'
+        : '用方向键移动焦点，Enter 或空格落子，右键撤销一手。',
 );
 
 /**
@@ -298,7 +316,12 @@ function onPlace(index: number): void {
     return;
   }
   const outcome = place(index);
-  if (outcome === 'ignored') {
+  if (!outcome.ok) {
+    // 轮流模式会给出提子/自杀/劫的具体原因；自由模式只有占点与越界。
+    if (isAlternate.value) {
+      reportProblem(failureMessage(outcome.reason, index));
+      return;
+    }
     const color = board.value[index] ?? null;
     reportProblem(
       color === null
@@ -615,6 +638,9 @@ watch(boardMode, () => {
                 <span class="turn-line__text">{{ turnNotice }}</span>
                 <span class="turn-line__meta">{{ positionLine }}</span>
               </div>
+              <p v-if="isAlternate" class="panel__note">
+                提子 黑 {{ captures.black }} / 白 {{ captures.white }} · 按规则裁定，撤销可回退全盘。
+              </p>
               <template v-else>
                 <h3 id="color-heading" class="field__label">落子颜色</h3>
                 <div class="tabs" role="group" aria-labelledby="color-heading">
@@ -641,8 +667,7 @@ watch(boardMode, () => {
               <div class="actions">
                 <button type="button" class="button" :disabled="!canUndo" @click="onUndo">
                   撤销一手
-                </button>
-                <button
+                </button>                <button
                   type="button"
                   class="button button--danger"
                   :disabled="!canClear"
@@ -680,6 +705,15 @@ watch(boardMode, () => {
               </div>
             </div>
           </template>
+        </section>
+
+        <!-- 双方势力：常驻高位（紧贴操作面板），持续展示黑白两方示意，可本地收起 -->
+        <section class="panel panel--compact" aria-labelledby="balance-panel-heading">
+          <h2 id="balance-panel-heading" class="visually-hidden">双方势力</h2>
+          <ForceBalancePanel
+            :summary="forceSummary"
+            :layer-hidden="activeDisplayMode === 'hidden'"
+          />
         </section>
 
         <!-- 中国数子：仅规则对局；对局中折叠估算，终局标死后确认，未确认不宣布胜负 -->
@@ -756,6 +790,7 @@ watch(boardMode, () => {
           <BoardLegend
             :display-mode="activeDisplayMode"
             :rule-mode="isRule"
+            :alternate-mode="isAlternate"
             :show-numbers="showNumbers"
             :mark-dead="markDead"
           />

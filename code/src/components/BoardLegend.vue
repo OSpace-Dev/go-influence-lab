@@ -15,6 +15,8 @@ const props = defineProps<{
   displayMode: DisplayMode;
   /** 当前是否为规则对局（提子/禁入生效）。 */
   ruleMode: boolean;
+  /** 当前是否为「黑白轮流」（同样提子/禁入生效，但不数子）。 */
+  alternateMode?: boolean;
   /** 是否显示手数。 */
   showNumbers: boolean;
   /** 是否处于可标记死子的数子阶段。 */
@@ -69,6 +71,9 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
     <p v-if="ruleMode" class="legend__note">
       规则对局自动轮流：提子、禁占点、禁自杀、简单劫生效；不判死活与双活，数子按中国规则、白贴 7.5，
       由玩家标死并确认。
+    </p>
+    <p v-else-if="alternateMode" class="legend__note">
+      黑白轮流自动换色：提子、禁占点、禁自杀、简单劫生效；不判死活、不数子、不判全局同形。
     </p>
     <p v-else class="legend__note">试摆不判提子、禁入或打劫，棋子不会因规则被提掉。</p>
   </section>

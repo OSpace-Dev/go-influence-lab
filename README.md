@@ -4,7 +4,7 @@
 
 A tool for learning and exploring Go, designed to help players understand how moves shape the board and build intuition for shape, influence, and whole-board play.
 
-纯前端 Web 的 19 路围棋布局训练工具：可自由试摆、黑白轮流试摆或开启独立规则对局；右键棋盘可撤销。规则对局支持提子、禁入、简单劫、停着和数子，三个模式均可显示棋子手数。
+纯前端 Web 的 19 路围棋布局训练工具：可自由试摆、黑白轮流出招（提子/禁入/简单劫生效）或开启完整规则对局；右键棋盘可撤销。规则对局支持提子、禁入、简单劫、停着和数子，三个模式均可显示棋子手数，并常驻展示黑白双方势力汇总（可收起）。
 
 **当前状态：首版为纯前端原型。**
 

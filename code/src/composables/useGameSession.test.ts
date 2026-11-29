@@ -60,7 +60,7 @@ describe('落子', () => {
   it('落子追加历史，盘面与最近一手同步更新', () => {
     const game = session();
 
-    expect(game.place(K10)).toBe('placed');
+    expect(game.place(K10)).toEqual({ ok: true });
     expect(game.history.value).toHaveLength(1);
     expect(game.board.value[K10]).toBe('black');
     expect(game.lastMove.value).toEqual({ index: K10, color: 'black' });
@@ -102,7 +102,7 @@ describe('落子', () => {
     const historyBefore = game.history.value;
     const boardBefore = game.board.value;
 
-    expect(game.place(K10)).toBe('ignored');
+    expect(game.place(K10)).toEqual({ ok: false, reason: 'occupied' });
     expect(game.history.value).toBe(historyBefore);
     expect(game.board.value).toBe(boardBefore);
     expect(game.board.value[K10]).toBe('black');
@@ -115,16 +115,16 @@ describe('落子', () => {
     game.place(K10);
     game.setColor('white');
 
-    expect(game.place(K10)).toBe('ignored');
+    expect(game.place(K10)).toEqual({ ok: false, reason: 'occupied' });
     expect(game.board.value[K10]).toBe('black');
   });
 
   it('越界索引被忽略', () => {
     const game = session();
 
-    expect(game.place(-1)).toBe('ignored');
-    expect(game.place(361)).toBe('ignored');
-    expect(game.place(1.5)).toBe('ignored');
+    expect(game.place(-1)).toEqual({ ok: false, reason: 'invalid' });
+    expect(game.place(361)).toEqual({ ok: false, reason: 'invalid' });
+    expect(game.place(1.5)).toEqual({ ok: false, reason: 'invalid' });
     expect(game.history.value).toHaveLength(0);
   });
 
@@ -371,7 +371,7 @@ describe('轮流模式', () => {
     expect(game.currentColor.value).toBe('white');
     const history = game.history.value;
 
-    expect(game.place(K10)).toBe('ignored');
+    expect(game.place(K10)).toEqual({ ok: false, reason: 'occupied' });
     expect(game.history.value).toBe(history);
     expect(game.currentColor.value).toBe('white');
   });
@@ -380,7 +380,7 @@ describe('轮流模式', () => {
     const game = session();
     game.setMode('alternate');
 
-    expect(game.place(-1)).toBe('ignored');
+    expect(game.place(-1)).toEqual({ ok: false, reason: 'invalid' });
     expect(game.currentColor.value).toBe('black');
   });
 
@@ -505,5 +505,96 @@ describe('轮流模式', () => {
     game.place(K10);
 
     expect(game.history.value.map((move) => move.color)).toEqual(['black', 'black']);
+  });
+});
+
+describe('轮流模式：按规则裁定', () => {
+  it('提掉没气的对方棋块，被提棋子的手数一并清空，提子数累计', () => {
+    const game = session();
+    game.setMode('alternate');
+
+    // 黑 B19、白 A19、黑 A18：A19 白子无气被提。
+    game.place(1);
+    game.place(0);
+    game.place(19);
+
+    expect(game.board.value[0]).toBeNull();
+    expect(game.numbers.value[0]).toBeNull();
+    expect(game.board.value[19]).toBe('black');
+    expect(game.numbers.value[19]).toBe(3);
+    expect(game.captures.value).toEqual({ black: 1, white: 0 });
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('自杀被拒：不改盘面、不消耗手数、不换色', () => {
+    const game = session();
+    game.setMode('alternate');
+    // 黑 B19、白 T1、黑 A18 后，白落 A19 的两气都被黑占住，属自杀。
+    game.place(1);
+    game.place(360);
+    game.place(19);
+    const boardBefore = game.board.value;
+    const historyBefore = game.history.value;
+
+    const outcome = game.place(0);
+    expect(outcome).toEqual({ ok: false, reason: 'suicide' });
+    expect(game.board.value).toBe(boardBefore);
+    expect(game.history.value).toBe(historyBefore);
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('简单劫被拒：不能立即回提复形', () => {
+    const game = session();
+    game.setMode('alternate');
+    // 黑 D19、白 C19、黑 C18、白 B18、黑 A19 提 C19。
+    game.place(2);
+    game.place(1);
+    game.place(20);
+    game.place(19);
+    game.place(0);
+    expect(game.captures.value).toEqual({ black: 1, white: 0 });
+    expect(game.currentColor.value).toBe('white');
+
+    // 白立即回提 C19 会复现上一局面。
+    expect(game.place(1)).toEqual({ ok: false, reason: 'ko' });
+    expect(game.captures.value).toEqual({ black: 1, white: 0 });
+    expect(game.currentColor.value).toBe('white');
+  });
+
+  it('撤销轮流的提子恢复被提棋块、手数与提子数', () => {
+    const game = session();
+    game.setMode('alternate');
+    game.place(1);
+    game.place(0);
+    game.place(19);
+    expect(game.captures.value).toEqual({ black: 1, white: 0 });
+
+    game.undo();
+
+    expect(game.board.value[0]).toBe('white');
+    expect(game.numbers.value[0]).toBe(2);
+    expect(game.board.value[19]).toBeNull();
+    expect(game.captures.value).toEqual({ black: 0, white: 0 });
+    expect(game.currentColor.value).toBe('black');
+  });
+
+  it('自由模式摆过的棋子不受影响，切到轮流后按规则继续', () => {
+    const game = session();
+    // 自由摆：黑 A19、黑 B19（同色连摆）。
+    game.place(0);
+    game.place(1);
+    expect(game.history.value.map((move) => move.color)).toEqual(['black', 'black']);
+
+    game.setMode('alternate');
+    // 切入轮流后从最后一手（黑）的对方继续。
+    expect(game.currentColor.value).toBe('white');
+    expect(game.board.value[0]).toBe('black');
+    expect(game.board.value[1]).toBe('black');
+
+    // 占点仍然被拒，不换色。
+    expect(game.place(0)).toEqual({ ok: false, reason: 'occupied' });
+    game.place(2);
+    expect(game.board.value[2]).toBe('white');
+    expect(game.currentColor.value).toBe('black');
   });
 });

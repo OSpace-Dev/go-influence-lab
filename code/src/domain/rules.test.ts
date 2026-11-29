@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { BOARD_SIZE, POINT_COUNT, createBoard } from './board';
-import { collectGroup, createRulePosition, playRuleAction, type RulePosition } from './rules';
+import {
+  collectGroup,
+  createRulePosition,
+  playFreeAction,
+  playRuleAction,
+  type RulePosition,
+} from './rules';
 
 const at = (row: number, column: number) => row * BOARD_SIZE + column;
 
@@ -165,5 +171,61 @@ describe('playRuleAction', () => {
     expect(playRuleAction(finished, null)).toEqual({ ok: false, reason: 'finished' });
     expect(playRuleAction(finished, 1)).toEqual({ ok: false, reason: 'finished' });
     expect(play(firstPass, 2).consecutivePasses).toBe(0);
+  });
+});
+
+describe('playFreeAction：自由摆子不裁定规则', () => {
+  it('落子按 nextColor 记录，手数递增，轮到的颜色交替', () => {
+    const first = playFreeAction(createRulePosition(), at(3, 3));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.position.board[at(3, 3)]).toBe('black');
+    expect(first.position.numbers[at(3, 3)]).toBe(1);
+    expect(first.position.nextColor).toBe('white');
+    expect(first.position.lastAction).toEqual({ color: 'black', index: at(3, 3) });
+
+    const second = playFreeAction(first.position, at(3, 4));
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.position.board[at(3, 4)]).toBe('white');
+    expect(second.position.numbers[at(3, 4)]).toBe(2);
+  });
+
+  it('不提子：围住对方棋块也不会把它移除', () => {
+    // 白子被黑子四面包住，自由摆子仍保留白子，提子数保持为零。
+    let position = playFreeAction(createRulePosition(), at(2, 2)).ok
+      ? (playFreeAction(createRulePosition(), at(2, 2)) as { ok: true; position: RulePosition }).position
+      : createRulePosition();
+    for (const point of [at(1, 2), at(3, 2), at(2, 1), at(2, 3)]) {
+      const result = playFreeAction(position, point);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      position = result.position;
+    }
+    expect(position.board[at(2, 2)]).toBe('black');
+    expect(position.captures).toEqual({ black: 0, white: 0 });
+  });
+
+  it('自填无气点也接受（不判自杀），但占点与越界被拒', () => {
+    // 黑 A19 后落白，自由摆子允许白棋进到无气点。
+    const accepted = playFreeAction(createRulePosition(), 0);
+    expect(accepted.ok).toBe(true);
+    if (!accepted.ok) return;
+
+    expect(playFreeAction(accepted.position, 0)).toEqual({ ok: false, reason: 'occupied' });
+    expect(playFreeAction(accepted.position, -1)).toEqual({ ok: false, reason: 'invalid' });
+    expect(playFreeAction(accepted.position, POINT_COUNT)).toEqual({ ok: false, reason: 'invalid' });
+    expect(playFreeAction(accepted.position, 1.5)).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('不清空停着计数以外的规则字段：koReference 恒为 null，快照不可变', () => {
+    const before = createRulePosition();
+    const result = playFreeAction(before, at(9, 9));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(Object.isFrozen(result.position)).toBe(true);
+    expect(Object.isFrozen(result.position.board)).toBe(true);
+    expect(result.position.koReference).toBeNull();
+    expect(before.board[at(9, 9)]).toBeNull();
   });
 });
