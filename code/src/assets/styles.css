@@ -1,56 +1,98 @@
 /**
  * 全局样式：设计令牌、重置与排版。
  *
- * 取向：简洁米白工作台、暖木棋盘、墨绿强调、系统中文字体；不加载任何外部资源，
- * 不使用装饰性动画。
+ * 视觉体系：宣纸暖灰工作台 + 榧木暖金棋盘 + 松烟墨绿强调 + 语义化组件表面。
+ * 保持纯前端零外部字体/图片依赖，过渡克制且尊重 prefers-reduced-motion。
  */
 
 :root {
   color-scheme: light;
 
-  /* 工作台与表面 */
-  --color-workbench: #f6f2ea;
-  --color-surface: #fffdf8;
-  --color-surface-muted: #f2ece1;
-  --color-line: #e2d9c9;
-  --color-line-strong: #cbbfaa;
+  /* 工作台与表面层级 */
+  --color-workbench: #f2ede3;
+  --color-workbench-tint: #ebe4d7;
+  --color-surface: #fdfbf7;
+  --color-surface-elevated: #ffffff;
+  --color-surface-muted: #f3ede2;
+  --color-surface-subtle: #ece4d6;
+  --color-line: #dfd5c4;
+  --color-line-strong: #c8bba6;
+  --color-line-subtle: #eae2d4;
 
-  /* 墨绿强调 */
-  --color-accent: #2f5d4f;
-  --color-accent-strong: #244b40;
-  --color-accent-soft: #e3ece7;
+  /* 墨绿主强调（满足 WCAG AA 对比度） */
+  --color-accent: #245345;
+  --color-accent-strong: #193d32;
+  --color-accent-soft: #e4efe9;
+  --color-accent-border: #8eb3a4;
+  --color-focus-ring: #1d4e3f;
 
-  /* 文字 */
-  --color-text: #29241f;
-  --color-text-muted: #6c6257;
-  --color-text-faint: #8d8377;
+  /* 语义状态色（警示 / 危险 / 信息） */
+  --color-danger: #9f3926;
+  --color-danger-strong: #7b2919;
+  --color-danger-soft: #fbf0ec;
+  --color-danger-border: #dca89a;
 
-  /* 棋盘 */
-  --color-wood-light: #ecd3a8;
-  --color-wood: #e4c495;
-  --color-wood-deep: #d8b380;
-  --color-grid: #6f5334;
-  --color-board-label: #6b5233;
+  /* 文字层级（均确保浅底 >= 4.5:1 或辅助可读） */
+  --color-text: #1f1b17;
+  --color-text-muted: #585046;
+  --color-text-faint: #746a5e;
 
-  /* 势力示意的色相与棋子黑白分开 */
-  --color-influence-black: #294e74;
-  --color-influence-white: #006057;
+  /* 棋盘榧木质感与刻度 */
+  --color-wood-highlight: #f3dca9;
+  --color-wood-light: #ebd09d;
+  --color-wood: #e3c189;
+  --color-wood-deep: #d2ab71;
+  --color-wood-frame: #8f6c43;
+  --color-wood-frame-inner: #b8915c;
+  --color-grid: #594127;
+  --color-grid-outer: #46321d;
+  --color-board-label: #5d452a;
 
-  /* 棋子 */
-  --color-stone-black: #221f1c;
-  --color-stone-black-edge: #100e0c;
-  --color-stone-white: #fcfaf4;
-  --color-stone-white-edge: #b6ab98;
+  /* 势力示意色相：独立于黑白棋子与暖木色 */
+  --color-influence-black: #234b74;
+  --color-influence-white: #0b695e;
+  --color-influence-neutral: #6c573b;
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  /* 棋子素面基础令牌 */
+  --color-stone-black: #201d1a;
+  --color-stone-black-edge: #0c0a09;
+  --color-stone-white: #fcfaf3;
+  --color-stone-white-edge: #afa38f;
+
+  /* 间距与圆角 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* 动效节奏 */
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* 阴影层级 */
+  --shadow-card:
+    0 1px 2px rgb(31 27 23 / 5%),
+    0 6px 18px rgb(31 27 23 / 5%);
+  --shadow-control: 0 1px 2px rgb(31 27 23 / 7%);
+  --shadow-board:
+    0 2px 6px rgb(46 33 18 / 12%),
+    0 14px 32px rgb(46 33 18 / 14%),
+    inset 0 1px 0 rgb(255 248 232 / 45%);
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans CJK SC', sans-serif;
-
-  --shadow-card: 0 1px 2px rgb(41 36 31 / 6%), 0 8px 24px rgb(41 36 31 / 6%);
+  --font-serif:
+    'Songti SC', 'Noto Serif SC', 'STSong', 'SimSun', Georgia, serif;
 }
 
 *,
@@ -68,14 +110,19 @@ body {
 body {
   min-height: 100vh;
   background-color: var(--color-workbench);
+  background-image:
+    radial-gradient(circle at 18% 0%, rgb(255 252 245 / 72%) 0%, transparent 48%),
+    radial-gradient(circle at 86% 12%, rgb(225 235 229 / 35%) 0%, transparent 42%);
   color: var(--color-text);
   font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
 
-button {
+button,
+select {
   font: inherit;
   color: inherit;
 }
@@ -93,8 +140,8 @@ ul {
   list-style: none;
 }
 
-:where(button, a, [tabindex]):focus-visible {
-  outline: 3px solid var(--color-accent);
+:where(button, a, select, summary, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 

@@ -117,13 +117,13 @@ onMounted(() => {
 .compare {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .compare__head {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
 }
 
@@ -133,9 +133,9 @@ onMounted(() => {
   gap: 6px;
   align-items: baseline;
   color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
 }
 
 .compare__hint {
@@ -146,18 +146,23 @@ onMounted(() => {
 
 .compare__exit {
   flex: none;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .compare__exit:hover {
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
 }
@@ -166,8 +171,8 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 7px 10px;
-  border: 1px solid var(--color-accent);
+  padding: 8px 11px;
+  border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-sm);
   background: var(--color-accent-soft);
 }
@@ -181,7 +186,11 @@ onMounted(() => {
 
 .compare__slots {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
 }
 
 /* 槽位同时承载「选择」与「当前值」：坐标用等宽数字，未试时降调。 */
@@ -190,24 +199,30 @@ onMounted(() => {
   gap: 8px;
   flex: 1 1 0;
   align-items: baseline;
-  min-height: 44px;
-  padding: 8px 10px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
+  justify-content: center;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-.compare__slot:hover {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
+.compare__slot:hover:not(.compare__slot--active) {
+  background: rgb(255 255 255 / 55%);
+  color: var(--color-text);
 }
 
 .compare__slot--active {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-control);
 }
 
 .compare__slot-name {
@@ -221,13 +236,13 @@ onMounted(() => {
 
 .compare__slot-coordinate {
   color: var(--color-text-muted);
-  font-size: 13.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .compare__slot--active .compare__slot-coordinate {
   color: var(--color-accent-strong);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .compare__actions {
@@ -236,32 +251,41 @@ onMounted(() => {
 
 .compare__clear {
   flex: 1;
-  min-height: 38px;
-  padding: 7px 12px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   color: var(--color-text);
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: var(--shadow-control);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .compare__clear:hover:not(:disabled) {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
 }
 
 .compare__clear:disabled {
+  background: var(--color-surface-muted);
+  border-color: var(--color-line);
   color: var(--color-text-faint);
+  box-shadow: none;
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .compare__note {
   color: var(--color-text-faint);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.48;
 }
 
 .stone-dot {
@@ -272,11 +296,14 @@ onMounted(() => {
 }
 
 .stone-dot--black {
-  background: var(--color-stone-black);
+  background: radial-gradient(circle at 34% 30%, #4d565b 0%, #23282c 52%, #111518 100%);
+  border: 1px solid #0b0e10;
+  box-shadow: 0 1px 1.5px rgb(15 12 9 / 28%);
 }
 
 .stone-dot--white {
-  border: 1.5px solid var(--color-stone-white-edge);
-  background: var(--color-stone-white);
+  background: radial-gradient(circle at 34% 30%, #ffffff 0%, #f5efe2 58%, #dcd3c1 100%);
+  border: 1px solid var(--color-stone-white-edge);
+  box-shadow: 0 1px 1.5px rgb(15 12 9 / 14%);
 }
 </style>

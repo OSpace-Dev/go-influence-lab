@@ -183,34 +183,36 @@ const whiteRow = computed(() => row('白', 'white'));
 .score {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .score__title {
   color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
 }
 
 .score__meta {
   color: var(--color-text-faint);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.48;
 }
 
 .score__warning {
   padding: 9px 11px;
-  border: 1px solid #d8a99b;
+  border: 1px solid var(--color-danger-border);
+  border-left: 3px solid var(--color-danger);
   border-radius: var(--radius-sm);
-  background: #faf0ec;
-  color: #6f3527;
-  font-size: 13px;
-  line-height: 1.55;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
+  font-size: 12.5px;
+  line-height: 1.52;
 }
 
 .score__warning--muted {
-  border-color: var(--color-line-strong);
+  border-color: var(--color-line);
+  border-left-color: var(--color-line-strong);
   background: var(--color-surface-muted);
   color: var(--color-text-muted);
 }
@@ -221,24 +223,31 @@ const whiteRow = computed(() => row('白', 'white'));
 
 .score__toggle {
   align-self: flex-start;
-  min-height: 36px;
-  padding: 6px 11px;
+  min-height: 34px;
+  padding: 5px 11px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   color: var(--color-text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-control);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .score__toggle:hover {
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
   color: var(--color-accent-strong);
 }
 
 .score__status {
   color: var(--color-text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -247,9 +256,10 @@ const whiteRow = computed(() => row('白', 'white'));
   flex-direction: column;
   gap: 5px;
   margin: 0;
-  padding: 8px 0;
-  border-top: 1px solid var(--color-line);
-  border-bottom: 1px solid var(--color-line);
+  padding: 8px 10px;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
 }
 
 .score__row {
@@ -261,13 +271,14 @@ const whiteRow = computed(() => row('白', 'white'));
 
 .score__label {
   color: var(--color-text-faint);
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .score__value {
   margin: 0;
   color: var(--color-text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -278,44 +289,56 @@ const whiteRow = computed(() => row('白', 'white'));
 }
 
 .score__verdict {
-  color: var(--color-text);
-  font-size: 18px;
-  font-weight: 650;
+  padding: 8px 11px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 17px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .score__fineprint {
   color: var(--color-text-faint);
   font-size: 12px;
-  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.48;
 }
 
 .button {
-  min-height: 40px;
+  min-height: 38px;
   padding: 8px 12px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   color: var(--color-text);
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: var(--shadow-control);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .button:hover {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
 }
 
 .button--primary {
   border-color: var(--color-accent);
   background: var(--color-accent);
-  color: #fffdf8;
+  color: #fdfbf7;
   font-weight: 600;
 }
 
 .button--primary:hover {
+  border-color: var(--color-accent-strong);
   background: var(--color-accent-strong);
-  color: #fffdf8;
+  color: #fdfbf7;
 }
 </style>

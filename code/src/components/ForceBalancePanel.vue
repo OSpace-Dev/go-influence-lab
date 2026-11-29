@@ -120,54 +120,65 @@ const emptyText = computed(() =>
 .balance {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .balance__head {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
 }
 
 .balance__title {
   color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
 }
 
 .balance__toggle {
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .balance__toggle:hover {
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
   color: var(--color-accent-strong);
 }
 
 .balance__body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 /* 双色条：只表示双方累计权重的比例，不表示地盘面积。 */
 .balance__bar {
   display: flex;
+  gap: 1.5px;
   width: 100%;
-  height: 10px;
+  height: 9px;
   overflow: hidden;
   border: 1px solid var(--color-line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--color-surface-muted);
+}
+
+.balance__bar-segment {
+  transition: width var(--duration-normal) var(--ease-standard);
 }
 
 .balance__bar-segment--black {
@@ -181,7 +192,7 @@ const emptyText = computed(() =>
 .balance__rows {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   margin: 0;
 }
 
@@ -189,22 +200,27 @@ const emptyText = computed(() =>
   display: flex;
   gap: 10px;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+  padding: 6px 9px;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-elevated);
 }
 
 .balance__label {
   display: flex;
-  gap: 6px;
+  gap: 7px;
   align-items: center;
-  color: var(--color-text-faint);
+  color: var(--color-text);
   font-size: 12.5px;
+  font-weight: 600;
 }
 
 .balance__dot {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
 }
 
 .balance__dot--black {
@@ -212,7 +228,7 @@ const emptyText = computed(() =>
 }
 
 .balance__dot--white {
-  border: 1.5px solid var(--color-influence-white);
+  border: 1.6px solid var(--color-influence-white);
 }
 
 .balance__value {
@@ -225,26 +241,34 @@ const emptyText = computed(() =>
 }
 
 .balance__share {
-  min-width: 3em;
+  min-width: 2.9em;
   color: var(--color-text);
   font-size: 13.5px;
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .balance__detail {
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .balance__empty,
 .balance__meta,
 .balance__note {
   color: var(--color-text-faint);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.48;
 }
 
 .balance__empty {
+  padding: 8px 10px;
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
   color: var(--color-text-muted);
+}
+
+.balance__meta {
+  font-variant-numeric: tabular-nums;
 }
 </style>

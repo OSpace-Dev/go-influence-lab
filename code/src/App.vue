@@ -526,10 +526,25 @@ watch(boardMode, () => {
     <a class="app__skip" href="#board-region">跳到棋盘</a>
 
     <header class="masthead">
-      <h1 class="masthead__title">19 路布局试摆板</h1>
-      <p class="masthead__subtitle">
-        点交叉点落子，看这一手让哪些空点的势力示意发生变化；右键撤销。
-      </p>
+      <div class="masthead__brand">
+        <span class="masthead__mark" aria-hidden="true">
+          <svg class="masthead__mark-svg" viewBox="0 0 28 28">
+            <rect x="1" y="1" width="26" height="26" rx="7" class="masthead__mark-board" />
+            <path d="M9 5v18M19 5v18M5 9h18M5 19h18" class="masthead__mark-grid" />
+            <circle cx="9.5" cy="9.5" r="4.2" class="masthead__mark-black" />
+            <circle cx="18.5" cy="18.5" r="4.2" class="masthead__mark-white" />
+          </svg>
+        </span>
+        <div class="masthead__heading">
+          <div class="masthead__title-row">
+            <h1 class="masthead__title">手·势</h1>
+            <span class="masthead__edition">19 路布局试摆板</span>
+          </div>
+          <p class="masthead__subtitle">
+            点交叉点落子，观察一手棋如何改变周围空点的势力示意；右键撤销。
+          </p>
+        </div>
+      </div>
       <ul class="masthead__caveats">
         <li class="caveat caveat--primary">势力示意，非地盘、非胜率，不判断死活</li>
         <li class="caveat">{{ ruleCaveat }}</li>
@@ -749,24 +764,36 @@ watch(boardMode, () => {
               </button>
             </div>
           </div>
-          <!-- 棋子外观：紧凑一行，原生 select 在窄侧栏里也不挤 -->
+          <!-- 棋子外观：紧凑一行，原生 select 配合自定义下拉箭头，在窄侧栏里也不挤 -->
           <div class="display-row">
             <label class="field__label" for="stone-style">棋子</label>
-            <select
-              id="stone-style"
-              class="select"
-              :value="stoneStyle"
-              @change="onStoneStyleChange"
-            >
-              <option
-                v-for="option in STONE_STYLE_OPTIONS"
-                :key="option.value"
-                :value="option.value"
-                :title="option.description"
+            <div class="select-wrap">
+              <select
+                id="stone-style"
+                class="select"
+                :value="stoneStyle"
+                @change="onStoneStyleChange"
               >
-                {{ option.label }}
-              </option>
-            </select>
+                <option
+                  v-for="option in STONE_STYLE_OPTIONS"
+                  :key="option.value"
+                  :value="option.value"
+                  :title="option.description"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+              <svg class="select-wrap__chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4.5 6.5 8 10l3.5-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </div>
           </div>
           <!-- 名称恒定：「显示手数」由 aria-checked 表示开关状态，不随状态改名。 -->
           <button
@@ -786,7 +813,10 @@ watch(boardMode, () => {
 
         <!-- 图例默认折叠：需要时能打开，日常不占侧栏高度 -->
         <details class="legend-panel">
-          <summary class="legend-panel__summary">图例</summary>
+          <summary class="legend-panel__summary">
+            <span class="legend-panel__title">图例与规则说明</span>
+            <span class="legend-panel__state" aria-hidden="true"></span>
+          </summary>
           <BoardLegend
             :display-mode="activeDisplayMode"
             :rule-mode="isRule"
@@ -811,23 +841,26 @@ watch(boardMode, () => {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   width: 100%;
-  max-width: 1240px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 28px 24px 40px;
+  padding: 24px 24px 36px;
 }
 
 .app__skip {
   position: absolute;
-  top: -60px;
+  top: -64px;
   left: 16px;
-  z-index: 10;
-  padding: 10px 14px;
+  z-index: 20;
+  padding: 9px 14px;
   background: var(--color-accent);
   color: #fff;
   border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 600;
   text-decoration: none;
+  box-shadow: var(--shadow-card);
 }
 
 .app__skip:focus {
@@ -836,42 +869,115 @@ watch(boardMode, () => {
 
 .masthead {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.masthead__brand {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.masthead__mark {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-control);
+}
+
+.masthead__mark-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.masthead__mark-board {
+  fill: var(--color-wood);
+  stroke: var(--color-wood-frame);
+  stroke-width: 1.1;
+}
+
+.masthead__mark-grid {
+  stroke: var(--color-grid);
+  stroke-width: 0.9;
+  stroke-opacity: 0.55;
+}
+
+.masthead__mark-black {
+  fill: #20262a;
+  stroke: #0c1012;
+  stroke-width: 0.7;
+}
+
+.masthead__mark-white {
+  fill: #fcfaf2;
+  stroke: #a49a89;
+  stroke-width: 0.8;
+}
+
+.masthead__heading {
+  display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 3px;
+  min-width: 0;
+}
+
+.masthead__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
 }
 
 .masthead__title {
   color: var(--color-text);
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-family: var(--font-serif);
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+.masthead__edition {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
 }
 
 .masthead__subtitle {
-  max-width: 62ch;
+  max-width: 56ch;
   color: var(--color-text-muted);
-  font-size: 14.5px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 .masthead__caveats {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 6px;
+  align-items: center;
 }
 
 .caveat {
-  padding: 5px 11px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 999px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
   background: var(--color-surface);
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .caveat--primary {
-  border-color: transparent;
+  border-color: var(--color-accent-border);
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
   font-weight: 600;
@@ -879,7 +985,7 @@ watch(boardMode, () => {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(316px, 380px);
   gap: 24px;
   align-items: start;
 }
@@ -891,7 +997,7 @@ watch(boardMode, () => {
 .workspace__side {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -910,7 +1016,7 @@ watch(boardMode, () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px;
+  padding: 15px 16px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -918,49 +1024,57 @@ watch(boardMode, () => {
 }
 
 .panel--compact {
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 13px 14px;
 }
 
 .panel__title {
   color: var(--color-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
 }
 
 /* 只在需要时出现的短说明（模式/读数），已合并进状态行时不重复。 */
 .panel__note {
   color: var(--color-text-faint);
   font-size: 12.5px;
-  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.48;
 }
 
 /* 可见的状态反馈：只在实际有信息时出现，不占常态高度。 */
 .notice {
   margin: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--color-line);
+  padding: 9px 12px;
+  border: 1px solid var(--color-accent-border);
+  border-left: 3.5px solid var(--color-accent);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
   font-size: 12.5px;
+  font-weight: 500;
   line-height: 1.45;
 }
 
 /* 非法落子等原因用重色调，第一眼可辨认。 */
 .notice--error {
-  border-color: #d8a99b;
-  background: #faf0ec;
-  color: #6f3527;
+  border-color: var(--color-danger-border);
+  border-left-color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
   font-weight: 600;
 }
 
-/* 并排短标签：模式、颜色与势力视图共用同一套按钮外观。 */
+/* 分段槽位容器：模式、颜色与势力视图共用一套沉稳的分段控件视觉。 */
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
 }
 
 .tabs__option {
@@ -970,37 +1084,42 @@ watch(boardMode, () => {
   align-items: center;
   justify-content: center;
   min-width: 4.5em;
-  min-height: 40px;
-  padding: 7px 10px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13.5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
   text-align: center;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
-.tabs__option:hover {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
+.tabs__option:hover:not(.tabs__option--active) {
+  background: rgb(255 255 255 / 55%);
+  color: var(--color-text);
 }
 
 .tabs__option--active {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-control);
   color: var(--color-accent-strong);
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .field__label {
   color: var(--color-text-faint);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
 }
 
 .display-row {
@@ -1009,20 +1128,42 @@ watch(boardMode, () => {
   gap: 6px;
 }
 
-/* 原生下拉：窄侧栏里占满一行，触屏尺寸与按钮一致。 */
+.select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* 原生下拉：保留无障碍与平台菜单，叠加精致边框与一致箭头。 */
 .select {
   width: 100%;
-  min-height: 40px;
-  padding: 7px 10px;
+  min-height: 38px;
+  padding: 7px 34px 7px 11px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   color: var(--color-text);
-  font-size: 13.5px;
+  font-size: 13px;
+  font-weight: 500;
+  appearance: none;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .select:hover {
   border-color: var(--color-accent);
+  background: var(--color-surface);
+}
+
+.select-wrap__chevron {
+  position: absolute;
+  right: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-muted);
+  pointer-events: none;
 }
 
 .stone-dot {
@@ -1033,12 +1174,15 @@ watch(boardMode, () => {
 }
 
 .stone-dot--black {
-  background: var(--color-stone-black);
+  background: radial-gradient(circle at 34% 30%, #4d565b 0%, #23282c 52%, #111518 100%);
+  border: 1px solid #0b0e10;
+  box-shadow: 0 1px 1.5px rgb(15 12 9 / 28%);
 }
 
 .stone-dot--white {
-  border: 1.5px solid var(--color-stone-white-edge);
-  background: var(--color-stone-white);
+  background: radial-gradient(circle at 34% 30%, #ffffff 0%, #f5efe2 58%, #dcd3c1 100%);
+  border: 1px solid var(--color-stone-white-edge);
+  box-shadow: 0 1px 1.5px rgb(15 12 9 / 14%);
 }
 
 /* 轮流模式：一行给出轮到谁，右侧顺带手数与最近一步。 */
@@ -1046,22 +1190,22 @@ watch(boardMode, () => {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 8px 10px;
-  border: 1px solid var(--color-accent);
+  padding: 8px 11px;
+  border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-sm);
   background: var(--color-accent-soft);
 }
 
 .turn-line__text {
   color: var(--color-accent-strong);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 650;
 }
 
 .turn-line__meta {
   margin-left: auto;
   color: var(--color-text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -1071,17 +1215,21 @@ watch(boardMode, () => {
   gap: 8px;
 }
 
-/* A/B 试下入口：次级动作，紧跟撤销/清盘之后，不抢主操作权重。 */
+/* A/B 试下入口：次级探索动作，柔和边框区别于主操作。 */
 .compare-entry {
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 38px;
+  padding: 7px 12px;
   border: 1px dashed var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13.5px;
-  font-weight: 500;
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 550;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .compare-entry:hover {
@@ -1093,51 +1241,66 @@ watch(boardMode, () => {
 
 .button {
   flex: 1;
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   color: var(--color-text);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 550;
+  box-shadow: var(--shadow-control);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .button:hover:not(:disabled) {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.button:active:not(:disabled) {
+  background: var(--color-surface-subtle);
 }
 
 .button:disabled {
+  background: var(--color-surface-muted);
   color: var(--color-text-faint);
+  border-color: var(--color-line);
+  box-shadow: none;
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 .button--danger {
-  border-color: #b8553f;
-  color: #8c3b28;
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
 }
 
 .button--danger:hover:not(:disabled) {
-  border-color: #8c3b28;
-  background: #f7e8e3;
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
 }
 
 .confirm {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  border: 1px solid #d8a99b;
+  padding: 11px 12px;
+  border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-sm);
-  background: #faf0ec;
+  background: var(--color-danger-soft);
 }
 
 .confirm__text {
-  color: #6f3527;
-  font-size: 13px;
+  color: var(--color-danger-strong);
+  font-size: 12.5px;
+  font-weight: 550;
   line-height: 1.5;
 }
 
@@ -1146,32 +1309,37 @@ watch(boardMode, () => {
   gap: 8px;
 }
 
-/* 手数开关：不用装饰动画，只保留状态差异。 */
+/* 手数开关：状态差异清晰，过渡克制平滑。 */
 .switch {
   display: flex;
   gap: 12px;
   align-items: flex-start;
   width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--color-line-strong);
+  padding: 9px 11px;
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 
 .switch:hover {
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-border);
+  background: var(--color-surface);
 }
 
 .switch__track {
   flex: none;
-  width: 42px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   margin-top: 2px;
-  padding: 3px;
-  border-radius: 999px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
   background: var(--color-line-strong);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .switch[aria-checked='true'] .switch__track {
@@ -1183,24 +1351,25 @@ watch(boardMode, () => {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--color-surface);
-  box-shadow: 0 1px 2px rgb(41 36 31 / 25%);
+  background: var(--color-surface-elevated);
+  box-shadow: 0 1px 2.5px rgb(31 27 23 / 28%);
+  transition: transform var(--duration-fast) var(--ease-standard);
 }
 
 .switch[aria-checked='true'] .switch__thumb {
-  margin-left: 18px;
+  transform: translateX(18px);
 }
 
 .switch__label {
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .switch--inline {
   align-items: center;
-  min-height: 40px;
-  padding: 7px 10px;
+  min-height: 38px;
+  padding: 7px 11px;
 }
 
 .switch--inline .switch__track {
@@ -1211,7 +1380,7 @@ watch(boardMode, () => {
 
 .switch--inline .switch__label {
   flex: 1;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 /* 图例：原生 details，默认折叠；展开后沿用面板外观。 */
@@ -1225,6 +1394,10 @@ watch(boardMode, () => {
 }
 
 .legend-panel__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--color-text-muted);
   font-size: 13px;
   font-weight: 600;
@@ -1237,32 +1410,36 @@ watch(boardMode, () => {
   display: none;
 }
 
-.legend-panel__summary::after {
+.legend-panel__summary:hover {
+  color: var(--color-text);
+}
+
+.legend-panel__state::after {
   content: '展开';
-  float: right;
   color: var(--color-text-faint);
   font-size: 12px;
   font-weight: 500;
 }
 
 .legend-panel[open] .legend-panel__summary {
-  margin-bottom: 10px;
+  margin-bottom: 11px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--color-line-subtle);
   color: var(--color-text);
 }
 
-.legend-panel[open] .legend-panel__summary::after {
+.legend-panel[open] .legend-panel__state::after {
   content: '收起';
 }
 
 .app__footer {
-  padding-top: 4px;
+  padding-top: 10px;
   border-top: 1px solid var(--color-line);
 }
 
 .app__footer-text {
-  padding-top: 12px;
   color: var(--color-text-faint);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 @media (max-width: 960px) {
@@ -1271,7 +1448,11 @@ watch(boardMode, () => {
   }
 
   .app {
-    padding: 20px 16px 32px;
+    padding: 18px 16px 32px;
+  }
+
+  .masthead {
+    align-items: flex-start;
   }
 }
 
@@ -1288,7 +1469,14 @@ watch(boardMode, () => {
   }
 
   .panel {
-    padding: 14px;
+    padding: 13px;
+  }
+
+  .tabs__option,
+  .button,
+  .select,
+  .switch--inline {
+    min-height: 42px;
   }
 }
 /**
@@ -1305,22 +1493,19 @@ watch(boardMode, () => {
     grid-template-rows: auto minmax(0, 1fr) auto;
     height: 100vh;
     height: 100dvh;
-    gap: 16px;
-    padding: 20px 24px;
+    gap: 14px;
+    padding: 16px 24px 14px;
     overflow: hidden;
   }
 
   .masthead {
     flex: none;
-  }
-
-  .masthead__caveats {
-    margin-top: 0;
+    padding-bottom: 12px;
   }
 
   /* 显式行高，棋盘列与侧板共享同一行高度；两列都给 minmax(0, …) 以便收缩。 */
   .workspace {
-    grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, 1.6fr) minmax(316px, 384px);
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
     align-items: stretch;
@@ -1349,13 +1534,12 @@ watch(boardMode, () => {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
   }
 
   .app__footer {
     flex: none;
-  }
-
-  .app__footer-text {
     padding-top: 8px;
   }
 }

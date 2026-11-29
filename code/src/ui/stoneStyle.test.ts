@@ -59,6 +59,27 @@ describe('stoneStyle：填充方式', () => {
     expect(stoneStyleDefinition('plain').black.solid).toBe('var(--color-stone-black)');
     expect(stoneStyleDefinition('plain').white.solid).toBe('var(--color-stone-white)');
   });
+
+  it('玉质与云子提供受控的柔光与收边配置，素面保持极简无高光', () => {
+    for (const id of ['jade', 'yunzi'] as const) {
+      const style = stoneStyleDefinition(id);
+      expect(style.shadowOpacity).toBeGreaterThan(0);
+      expect(style.shadowOpacity).toBeLessThanOrEqual(0.4);
+      for (const color of ['black', 'white'] as const) {
+        const finish = style[color];
+        expect(finish.highlight).not.toBeNull();
+        expect(finish.highlight?.opacity ?? 0).toBeGreaterThan(0);
+        expect(finish.highlight?.opacity ?? 1).toBeLessThan(0.8);
+        expect(finish.rim).not.toBeNull();
+      }
+    }
+    const plain = stoneStyleDefinition('plain');
+    expect(plain.black.highlight).toBeNull();
+    expect(plain.white.highlight).toBeNull();
+    expect(plain.black.rim).toBeNull();
+    expect(plain.white.rim).toBeNull();
+    expect(plain.shadowOpacity).toBeLessThan(stoneStyleDefinition('jade').shadowOpacity);
+  });
 });
 
 describe('stoneStyle：取值校验与回落', () => {
