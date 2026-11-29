@@ -3,9 +3,9 @@
  * 双方势力面板：常驻侧栏的势力汇总读数，与棋盘上的菱形标记同源。
  *
  * 关键约束：
- * - 只读地呈现 `summarizeInfluence` 的结果，不写任何会话状态；三个模式共用同一面板。
- * - 常驻展示（默认展开），可本地收起；收起状态只影响本面板，不影响盘面或显示设置。
- * - 文案必须守住「示意非地盘」：不给胜负，不使用「领先/胜率」等词。
+ * - 只读呈现 `summarizeInfluence` 结果，不写会话状态；三种模式与 A/B 试下共用。
+ * - 默认展开，可本地收起；收起状态只影响本面板，不影响盘面或显示设置。
+ * - 守住「示意非地盘/非胜率」声明，不使用「领先/胜率/胜负」等词。
  */
 
 import { computed, shallowRef } from 'vue';
@@ -14,60 +14,82 @@ import { influenceBarLabel, sideSummaryText, type InfluenceSummary } from '../ui
 
 const props = defineProps<{
   summary: InfluenceSummary;
-  /** 棋盘上的势力层是否被「隐藏」；隐藏时读数仍按同一模型计算，需要说明。 */
+  /** 棋盘上的势力层是否被「隐藏」；隐藏时读数仍按同一模型计算。 */
   layerHidden: boolean;
+  /** 相比上一手越过阈值的空点数量（来自 countChangedPoints），提供直接的因果反馈。 */
+  changedPoints?: number;
 }>();
 
-/** 收起状态：默认展开，让双方势力始终可见。 */
 const collapsed = shallowRef(false);
+
+const blackPercent = computed(() => Math.round(props.summary.black.share * 100));
+const whitePercent = computed(() => (props.summary.hasInfluence ? 100 - blackPercent.value : 0));
 
 const rows = computed(() => [
   {
     key: 'black' as const,
-    label: '黑',
-    description: sideSummaryText(props.summary.black),
-    percent: Math.round(props.summary.black.share * 100),
+    label: '黑方势力',
+    stones: props.summary.black.stones,
+    points: props.summary.black.points,
+    percent: blackPercent.value,
+    srText: sideSummaryText(props.summary.black),
   },
   {
     key: 'white' as const,
-    label: '白',
-    description: sideSummaryText(props.summary.white),
-    percent: Math.round(props.summary.white.share * 100),
+    label: '白方势力',
+    stones: props.summary.white.stones,
+    points: props.summary.white.points,
+    percent: whitePercent.value,
+    srText: sideSummaryText(props.summary.white),
   },
 ]);
 
-/** 条形宽度：按整数百分比给宽度，避免出现 0.4% 这种看不见的细线。 */
 const barSegments = computed(() => {
-  const black = Math.round(props.summary.black.share * 100);
-  const white = 100 - black;
   if (!props.summary.hasInfluence) {
     return [];
   }
   return [
-    { key: 'black' as const, width: `${black}%` },
-    { key: 'white' as const, width: `${white}%` },
+    { key: 'black' as const, width: `${blackPercent.value}%` },
+    { key: 'white' as const, width: `${whitePercent.value}%` },
   ];
 });
 
 const barLabel = computed(() => influenceBarLabel(props.summary));
 
+const collapsedDigest = computed(() => {
+  if (!props.summary.hasInfluence) {
+    return `${props.summary.stones} 子`;
+  }
+  return `黑 ${blackPercent.value}% · 白 ${whitePercent.value}%`;
+});
+
 const metaText = computed(() =>
   props.summary.hasInfluence
-    ? `${props.summary.markedPoints} 个空点有势力标记（双方接近 ${props.summary.neutralPoints} 个）· 盘上 ${props.summary.stones} 子`
+    ? `标记空点 ${props.summary.markedPoints}（双方接近 ${props.summary.neutralPoints}）· 盘上 ${props.summary.stones} 子`
     : `盘上 ${props.summary.stones} 子，暂无势力标记`,
 );
 
 const emptyText = computed(() =>
   props.summary.stones === 0
-    ? '空盘：落子后这里显示双方势力示意。'
-    : '周围空点都没有明显偏向，暂时不显示势力。',
+    ? '空盘待落子：点击任意星位或交叉点，即可实时观察势力扩散与变化。'
+    : '当前周围空点暂无明显偏向，继续落子后显示势力示意。',
 );
 </script>
 
 <template>
   <section class="balance" aria-labelledby="balance-heading">
     <div class="balance__head">
-      <h2 id="balance-heading" class="balance__title">双方势力</h2>
+      <div class="balance__title-group">
+        <h2 id="balance-heading" class="balance__title">双方势力</h2>
+        <span v-if="collapsed" class="balance__digest">{{ collapsedDigest }}</span>
+        <span
+          v-else-if="(changedPoints ?? 0) > 0"
+          class="balance__delta-chip"
+          title="本手使这些空点的势力净值变化超过阈值"
+        >
+          本手影响 {{ changedPoints }} 点
+        </span>
+      </div>
       <button
         type="button"
         class="balance__toggle"
@@ -80,37 +102,46 @@ const emptyText = computed(() =>
     </div>
 
     <div v-show="!collapsed" id="balance-body" class="balance__body">
-      <div v-if="barSegments.length > 0" class="balance__bar" role="img" :aria-label="barLabel">
-        <span
-          v-for="segment in barSegments"
-          :key="segment.key"
-          class="balance__bar-segment"
-          :class="`balance__bar-segment--${segment.key}`"
-          :style="{ width: segment.width }"
-        ></span>
-      </div>
-
-      <dl v-if="barSegments.length > 0" class="balance__rows">
-        <div v-for="row in rows" :key="row.key" class="balance__row">
-          <dt class="balance__label">
-            <span class="balance__dot" :class="`balance__dot--${row.key}`" aria-hidden="true"></span>
-            {{ row.label }}
-          </dt>
-          <dd class="balance__value">
-            <span class="balance__share">{{ row.percent }}%</span>
-            <span class="balance__detail">{{ row.description }}</span>
-          </dd>
+      <template v-if="barSegments.length > 0">
+        <div class="balance__bar" role="img" :aria-label="barLabel">
+          <span
+            v-for="segment in barSegments"
+            :key="segment.key"
+            class="balance__bar-segment"
+            :class="`balance__bar-segment--${segment.key}`"
+            :style="{ width: segment.width }"
+          ></span>
         </div>
-      </dl>
+
+        <dl class="balance__cards">
+          <div
+            v-for="row in rows"
+            :key="row.key"
+            class="balance__card"
+            :class="`balance__card--${row.key}`"
+          >
+            <dt class="balance__card-head">
+              <span class="balance__dot" :class="`balance__dot--${row.key}`" aria-hidden="true"></span>
+              <span class="balance__card-name">{{ row.label }}</span>
+              <span class="balance__share">{{ row.percent }}%</span>
+            </dt>
+            <dd class="balance__card-metrics" :aria-label="row.srText">
+              <span><strong>{{ row.stones }}</strong> 子</span>
+              <span class="balance__metric-sep" aria-hidden="true">·</span>
+              <span><strong>{{ row.points }}</strong> 势力点</span>
+            </dd>
+          </div>
+        </dl>
+      </template>
 
       <p v-else class="balance__empty">{{ emptyText }}</p>
 
       <p class="balance__meta">{{ metaText }}</p>
-      <p v-if="layerHidden" class="balance__note">
-        棋盘上的势力层已隐藏，这张读数仍按同一模型计算。
+      <p v-if="layerHidden" class="balance__alert">
+        棋盘势力层当前已隐藏，此处读数仍按同一模型实时计算。
       </p>
-      <p class="balance__note">
-        示意占比按固定尺度累计、不判断死活与地盘，也不是胜率或胜负。
+      <p class="balance__disclaimer">
+        势力示意按固定尺度累计，<strong>非地盘、非胜率，不判断死活</strong>。
       </p>
     </div>
   </section>
@@ -120,7 +151,7 @@ const emptyText = computed(() =>
 .balance {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
 .balance__head {
@@ -130,6 +161,13 @@ const emptyText = computed(() =>
   justify-content: space-between;
 }
 
+.balance__title-group {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
 .balance__title {
   color: var(--color-text);
   font-size: 13.5px;
@@ -137,13 +175,32 @@ const emptyText = computed(() =>
   letter-spacing: 0.03em;
 }
 
+.balance__digest {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance__delta-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .balance__toggle {
   min-height: 28px;
-  padding: 3px 10px;
-  border: 1px solid var(--color-line);
+  padding: 3px 9px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xs);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-secondary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -155,8 +212,8 @@ const emptyText = computed(() =>
 
 .balance__toggle:hover {
   border-color: var(--color-accent-border);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .balance__body {
@@ -165,16 +222,14 @@ const emptyText = computed(() =>
   gap: 9px;
 }
 
-/* 双色条：只表示双方累计权重的比例，不表示地盘面积。 */
 .balance__bar {
   display: flex;
-  gap: 1.5px;
+  gap: 2px;
   width: 100%;
-  height: 9px;
+  height: 8px;
   overflow: hidden;
-  border: 1px solid var(--color-line);
   border-radius: var(--radius-pill);
-  background: var(--color-surface-muted);
+  background: var(--color-surface-inset);
 }
 
 .balance__bar-segment {
@@ -182,93 +237,125 @@ const emptyText = computed(() =>
 }
 
 .balance__bar-segment--black {
-  background: var(--color-influence-black);
+  background: var(--color-influence-black-ui);
 }
 
 .balance__bar-segment--white {
-  background: var(--color-influence-white);
+  background: var(--color-influence-white-ui);
 }
 
-.balance__rows {
+.balance__cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.balance__card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0;
-}
-
-.balance__row {
-  display: flex;
-  gap: 10px;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 9px;
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-xs);
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   background: var(--color-surface-elevated);
 }
 
-.balance__label {
+.balance__card--black {
+  border-top: 2px solid var(--color-influence-black-ui);
+}
+
+.balance__card--white {
+  border-top: 2px solid var(--color-influence-white-ui);
+}
+
+.balance__card-head {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   align-items: center;
-  color: var(--color-text);
-  font-size: 12.5px;
-  font-weight: 600;
 }
 
 .balance__dot {
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   transform: rotate(45deg);
 }
 
 .balance__dot--black {
-  background: var(--color-influence-black);
+  background: var(--color-influence-black-ui);
 }
 
 .balance__dot--white {
-  border: 1.6px solid var(--color-influence-white);
+  border: 1.6px solid var(--color-influence-white-ui);
 }
 
-.balance__value {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.balance__card-name {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .balance__share {
-  min-width: 2.9em;
+  margin-left: auto;
   color: var(--color-text);
-  font-size: 13.5px;
+  font-family: var(--font-mono);
+  font-size: 15px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.balance__detail {
+.balance__card-metrics {
+  display: flex;
+  gap: 5px;
+  align-items: baseline;
   color: var(--color-text-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.balance__empty,
-.balance__meta,
-.balance__note {
+.balance__card-metrics strong {
+  color: var(--color-text-secondary);
+  font-weight: 650;
+}
+
+.balance__metric-sep {
   color: var(--color-text-faint);
-  font-size: 12px;
-  line-height: 1.48;
 }
 
 .balance__empty {
-  padding: 8px 10px;
-  border: 1px dashed var(--color-line);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
+  padding: 10px 11px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .balance__meta {
+  color: var(--color-text-muted);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.balance__alert {
+  padding: 7px 9px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.balance__disclaimer {
+  color: var(--color-text-faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.balance__disclaimer strong {
+  color: var(--color-text-muted);
+  font-weight: 600;
 }
 </style>

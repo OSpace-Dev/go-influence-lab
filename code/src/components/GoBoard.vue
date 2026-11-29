@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 19 路棋盘 SVG：网格、星位、坐标、势力层、本手变化层、棋子与交互。
+ * 19 路棋盘 SVG：网格、星位、坐标、势力层、本手变化层、棋子与幽灵预落子交互。
  *
  * 本组件只负责「画」与「点」：棋盘数据和势力数值都由父级传入，
  * 落子意图通过 `place` 事件向上抛出，自身不改写任何棋局状态。
@@ -52,13 +52,15 @@ const props = defineProps<{
    * 为 `false`（窄屏/很矮视口）时只按宽度适配，由页面自然纵向滚动。
    */
   fitHeight: boolean;
+  /** 当前即将落下的颜色：用于空点悬停幽灵棋子预览，降低误落色失误。 */
+  nextColor?: Color;
   /** 现存棋子的全局手数；`showNumbers` 为 `false` 时不使用。 */
   numbers?: readonly (number | null)[];
   /** 是否在棋子上显示手数；所有模式共用同一开关。 */
   showNumbers?: boolean;
   /** 已被玩家标记为死子的交叉点（只在规则对局的计分阶段非空）。 */
   dead?: ReadonlySet<number>;
-  /** 当前模式的交互说明，用于棋盘页脚提示。 */
+  /** 当前模式的交互说明，用于棋盘状态栏。 */
   hint?: string;
   /** 仅供屏幕阅读器的交互说明（包含键盘操作）；缺省时用试摆文案。 */
   ariaHint?: string;
@@ -93,8 +95,6 @@ const svgRef = useTemplateRef<SVGSVGElement>('board');
 
 /**
  * 棋盘可用区：只读观测其宽高，用于把棋盘正方形适配进一屏工作区。
- * 高度只在布局确实限定高度时才有意义；自动高度下它等于上一帧的棋盘边长，
- * 结果仍然是「按宽度适配」，不会来回振荡。
  */
 const frameRef = useTemplateRef<HTMLDivElement>('frame');
 const frameSize = useElementSize(frameRef);
@@ -104,8 +104,7 @@ const HIT_RADIUS = CELL_SIZE / 2;
 const GRID_SPAN = GRID_END - GRID_START;
 
 /**
- * 渐变与图案 id 前缀：同页可能有多个棋盘实例（或未来的预览），
- * 用 `useId()` 生成唯一前缀，避免 `<defs>` 互相覆盖。
+ * 渐变与图案 id 前缀：用 `useId()` 生成唯一前缀，避免 `<defs>` 互相覆盖。
  */
 const gradientIdPrefix = useId();
 const woodGradientId = `${gradientIdPrefix}-wood-surface`;
@@ -143,11 +142,6 @@ const stoneGradients = computed<readonly StoneGradient[]>(() => {
   return result;
 });
 
-/**
- * 棋子填充：有渐变时绑定 `url(#id)`，素面样式返回 `null` 交回 CSS 令牌。
- * 用内联样式而不是覆盖类名，`fill` 优先级高于 scoped CSS 的 `.stone--black` 等规则，
- * 同时保留这些选择器（以及 `.stone--dead` 的透明度、手势光标等）不变。
- */
 const stoneFills = computed<Readonly<Partial<Record<Color, string>>>>(() => {
   const fills: Partial<Record<Color, string>> = {};
   for (const gradient of stoneGradients.value) {
@@ -156,7 +150,6 @@ const stoneFills = computed<Readonly<Partial<Record<Color, string>>>>(() => {
   return fills;
 });
 
-/** 描边颜色与线宽同理：渐变样式用自己的边缘色，素面样式沿用 CSS。 */
 const stoneEdges = computed<Readonly<Partial<Record<Color, string>>>>(() => {
   const edges: Partial<Record<Color, string>> = {};
   for (const gradient of stoneGradients.value) {
@@ -165,7 +158,6 @@ const stoneEdges = computed<Readonly<Partial<Record<Color, string>>>>(() => {
   return edges;
 });
 
-/** 单个棋子的内联样式：只写填充、描边与线宽，其余表现全部留给 CSS。 */
 function stonePaintStyle(stone: StoneView): Record<string, string> | undefined {
   const paint: Record<string, string> = {};
   const fill = stoneFills.value[stone.color];
@@ -183,7 +175,7 @@ function stonePaintStyle(stone: StoneView): Record<string, string> | undefined {
   return Object.keys(paint).length > 0 ? paint : undefined;
 }
 
-/** 鼠标悬停预览：只在空点或可标死棋子上出现轻提示，触屏/离开即清。 */
+/** 鼠标悬停预览：只在空点或可标死棋子上出现，触屏/离开即清。 */
 const hoveredIndex = shallowRef<number | null>(null);
 
 const hoverCenter = computed(() => {
@@ -197,6 +189,8 @@ const hoverCenter = computed(() => {
   }
   return hasStone ? null : (CENTERS[index] ?? null);
 });
+
+const ghostColor = computed<Color>(() => props.nextColor ?? 'black');
 
 /** 静态几何只计算一次。 */
 const LINES = gridLines();
@@ -329,33 +323,43 @@ const lastMoveCenter = computed(() => {
   return CENTERS[move.index] ?? null;
 });
 
-/**
- * 最近一手标记的形状：显示手数时改用外圈，避免圆点压住棋子上的数字。
- */
 const lastMoveRing = computed(() => {
   const move = props.lastMove;
-  return props.showNumbers === true && move !== null && (props.numbers?.[move.index] ?? null) !== null;
+  return (
+    props.showNumbers === true &&
+    move !== null &&
+    (props.numbers?.[move.index] ?? null) !== null
+  );
 });
 
-/** 游标所在点的语义状态，供屏幕阅读器与提示文案使用。 */
-const cursorStatus = computed(() => {
-  const index = cursor.value;
+function formatPointStatus(index: number): string {
   const coordinate = formatCoordinate(index);
   const color = props.board[index] ?? null;
   const suffix =
     props.markDead === true && color !== null
       ? props.dead?.has(index) === true
-        ? '，已标死'
-        : '，活棋'
+        ? ' · 已标死'
+        : ' · 活棋'
       : '';
   if (color === 'black') {
-    return `${coordinate}，黑子${suffix}`;
+    return `${coordinate} 黑子${suffix}`;
   }
   if (color === 'white') {
-    return `${coordinate}，白子${suffix}`;
+    return `${coordinate} 白子${suffix}`;
   }
-  return `${coordinate}，空点`;
+  return `${coordinate} 空点`;
+}
+
+/** 键盘游标状态（供屏幕阅读器播报）。 */
+const cursorStatus = computed(() => formatPointStatus(cursor.value));
+
+/** 底部坐标栏优先显示鼠标悬停点，离开后回到键盘游标点。 */
+const livePointStatus = computed(() => {
+  const index = hoveredIndex.value ?? cursor.value;
+  return formatPointStatus(index);
 });
+
+const livePointLabel = computed(() => (hoveredIndex.value !== null ? '指针' : '焦点'));
 
 function setZoom(next: number): void {
   const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(next.toFixed(2))));
@@ -388,14 +392,12 @@ function placeAt(index: number): void {
 }
 
 function onContextMenu(event: MouseEvent): void {
-  // 只在棋盘内拦原生菜单：右键即撤销一手，空盘时什么也不做（安全）。
   event.preventDefault();
   svgRef.value?.focus({ preventScroll: true });
   emit('undo');
 }
 
 function onPointClick(index: number): void {
-  // 鼠标/触屏点击后把焦点交给棋盘，后续方向键可直接继续试摆。
   svgRef.value?.focus({ preventScroll: true });
   if (props.markDead === true && (props.board[index] ?? null) !== null) {
     cursor.value = index;
@@ -405,7 +407,6 @@ function onPointClick(index: number): void {
   placeAt(index);
 }
 
-/** Enter/空格：标记阶段点棋子标死，其余情况落子。 */
 function onActivate(index: number): void {
   if (props.markDead === true && (props.board[index] ?? null) !== null) {
     cursor.value = index;
@@ -439,7 +440,6 @@ function onKeydown(event: KeyboardEvent): void {
       onActivate(cursor.value);
       return;
     case 'ContextMenu':
-      // 菜单键等价于右键：撤销一手（不劫持 F10 等其他浏览器快捷键）。
       event.preventDefault();
       emit('undo');
       return;
@@ -460,7 +460,6 @@ function onBoardLeave(): void {
   hoveredIndex.value = null;
 }
 
-/** 图标按钮文案（含当前倍率）。 */
 const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 </script>
 
@@ -482,27 +481,20 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
           @contextmenu="onContextMenu"
           @pointerleave="onBoardLeave"
         >
-          <!-- 棋盘木纹、棋子柔影与材质渐变；全部带实例前缀避免多棋盘 id 冲突 -->
           <defs>
             <linearGradient :id="woodGradientId" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#f1d7a6" />
-              <stop offset="48%" stop-color="#e5c38b" />
-              <stop offset="100%" stop-color="#d7b074" />
+              <stop offset="0%" stop-color="#f3daa8" />
+              <stop offset="48%" stop-color="#e5c387" />
+              <stop offset="100%" stop-color="#d4ac6e" />
             </linearGradient>
 
             <radialGradient :id="woodVignetteId" cx="46%" cy="42%" r="72%">
-              <stop offset="0%" stop-color="#fff7e6" stop-opacity="0.22" />
+              <stop offset="0%" stop-color="#fff9ea" stop-opacity="0.24" />
               <stop offset="68%" stop-color="#e3c189" stop-opacity="0" />
-              <stop offset="100%" stop-color="#7c562c" stop-opacity="0.16" />
+              <stop offset="100%" stop-color="#6b461f" stop-opacity="0.18" />
             </radialGradient>
 
-            <!-- 极细微的纵向榧木直纹：用低对比线模拟木肌，不干扰格子与势力层 -->
-            <pattern
-              :id="woodGrainId"
-              width="72"
-              height="664"
-              patternUnits="userSpaceOnUse"
-            >
+            <pattern :id="woodGrainId" width="72" height="664" patternUnits="userSpaceOnUse">
               <path
                 d="M7 0 C9 180 5 440 8 664 M19 0 C17 210 21 430 18 664 M34 0 C37 200 32 450 35 664 M51 0 C49 230 54 470 50 664 M64 0 C66 190 62 460 65 664"
                 fill="none"
@@ -544,7 +536,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </radialGradient>
           </defs>
 
-          <!-- 木板基底 + 木纹 + 柔和光照暗角 + 细内收边 -->
+          <!-- 木板基底 + 木纹 + 光影暗角 + 细内收边 -->
           <rect
             class="board__wood"
             x="0"
@@ -636,7 +628,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </text>
           </g>
 
-          <!-- 全盘势力：有方向用小菱形；双方影响接近仍用虚线小环。 -->
+          <!-- 全盘势力 -->
           <g v-if="influenceViews.length > 0" class="influence" aria-hidden="true">
             <g
               v-for="view in influenceViews"
@@ -657,7 +649,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </g>
           </g>
 
-          <!-- 本手变化：用比势力菱形更大的圆角方框。 -->
+          <!-- 本手变化描边 -->
           <g v-if="deltaViews.length > 0" class="delta" aria-hidden="true">
             <rect
               v-for="view in deltaViews"
@@ -672,24 +664,32 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             />
           </g>
 
-          <!-- 悬停交叉点微弱瞄准提示：不遮挡势力，方便 19 路精准落点 -->
+          <!-- 悬停幽灵预落子（显示下一手执子色）或标死虚线环 -->
           <g v-if="hoverCenter !== null" class="hover-target" aria-hidden="true">
             <circle
+              v-if="markDead"
               :cx="hoverCenter.x"
               :cy="hoverCenter.y"
-              :r="markDead ? STONE_RADIUS + 2 : 9.5"
-              :class="markDead ? 'hover-target__dead-ring' : 'hover-target__ring'"
+              :r="STONE_RADIUS + 2.4"
+              class="hover-target__dead-ring"
             />
-            <circle
-              v-if="!markDead"
-              :cx="hoverCenter.x"
-              :cy="hoverCenter.y"
-              r="2.4"
-              class="hover-target__center"
-            />
+            <template v-else>
+              <circle
+                :cx="hoverCenter.x"
+                :cy="hoverCenter.y"
+                :r="STONE_RADIUS - 0.6"
+                :class="`hover-target__ghost hover-target__ghost--${ghostColor}`"
+              />
+              <circle
+                :cx="hoverCenter.x"
+                :cy="hoverCenter.y"
+                r="2.2"
+                :class="`hover-target__dot hover-target__dot--${ghostColor}`"
+              />
+            </template>
           </g>
 
-          <!-- 棋子落地轻影：先绘制整层阴影，避免遮挡相邻棋子本体 -->
+          <!-- 棋子落地轻影 -->
           <g v-if="stones.length > 0" class="stone-shadows" aria-hidden="true">
             <ellipse
               v-for="stone in stones"
@@ -703,7 +703,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             />
           </g>
 
-          <!-- 棋子本体（死子变淡并加叉）；填充与光泽由所选样式决定 -->
+          <!-- 棋子本体 -->
           <g class="stones">
             <g
               v-for="stone in stones"
@@ -721,7 +721,6 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
                 ]"
                 :style="stonePaintStyle(stone)"
               />
-              <!-- 内收光环：仅玉质/云子启用，柔和勾勒球面边缘 -->
               <circle
                 v-if="stone.rim !== null"
                 :cx="stone.x"
@@ -731,7 +730,6 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
                 :stroke="stone.rim.color"
                 :stroke-opacity="stone.rim.opacity"
               />
-              <!-- 柔和漫反射高光：仅玉质/云子启用，素面不显示 -->
               <ellipse
                 v-if="stone.highlight !== null"
                 :cx="stone.x + stone.highlight.cx"
@@ -746,7 +744,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </g>
           </g>
 
-          <!-- 死子标记：整块变淡 + 明显交叉线，不只靠颜色 -->
+          <!-- 死子标记 -->
           <g v-if="hasDeadStones" class="dead-marks" aria-hidden="true">
             <g v-for="stone in stones" :key="`dead-${stone.index}`">
               <g v-if="stone.dead">
@@ -768,7 +766,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </g>
           </g>
 
-          <!-- 手数：只在现存棋子上显示，被提的棋子没有数字 -->
+          <!-- 手数 -->
           <g v-if="showNumbers === true" class="numbers" aria-hidden="true">
             <text
               v-for="stone in stones"
@@ -791,7 +789,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             </text>
           </g>
 
-          <!-- 最近落子标记：显示手数时用外圈，避免和数字重叠 -->
+          <!-- 最近落子标记 -->
           <g v-if="lastMoveCenter !== null" class="last-move" aria-hidden="true">
             <circle
               v-if="lastMoveRing"
@@ -824,7 +822,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             />
           </g>
 
-          <!-- 点击热区：每个交叉点一个方形，点击落在最近的交叉点 -->
+          <!-- 点击热区 -->
           <g class="hit-area">
             <rect
               v-for="index in ALL_POINT_INDICES"
@@ -842,17 +840,19 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
       </div>
     </div>
 
-    <div class="board-panel__footer">
-      <div class="board-panel__meta">
-        <p class="board-panel__hint">
-          {{ hint ?? '点击交叉点落子，右键撤销一手；键盘用方向键移动，Enter 或空格落子，Home 回到中心。' }}
-        </p>
-        <p class="board-panel__grid-hint">
-          焦点 <strong class="board-panel__cursor-value">{{ cursorStatus }}</strong>
+    <div class="board-bar">
+      <div class="board-bar__status">
+        <span class="board-bar__coord">
+          <span class="board-bar__coord-label">{{ livePointLabel }}</span>
+          <strong class="board-bar__coord-value">{{ livePointStatus }}</strong>
+        </span>
+        <span class="board-bar__sep" aria-hidden="true"></span>
+        <p class="board-bar__hint">
+          {{ hint ?? '点击交叉点落子，右键撤销一手。' }}
         </p>
       </div>
+
       <div class="zoom" role="group" aria-label="棋盘缩放">
-        <span class="zoom__label" aria-hidden="true">{{ zoomLabel }}</span>
         <button
           type="button"
           class="zoom__button"
@@ -864,6 +864,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
             <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
           </svg>
         </button>
+        <span class="zoom__label" aria-hidden="true">{{ zoomLabel }}</span>
         <button
           type="button"
           class="zoom__button"
@@ -877,7 +878,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
         </button>
         <button
           type="button"
-          class="zoom__button zoom__button--wide"
+          class="zoom__button zoom__button--reset"
           :disabled="zoom === ZOOM_MIN"
           aria-label="恢复适应宽度"
           @click="resetZoom"
@@ -899,7 +900,6 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   min-width: 0;
 }
 
-/* 一屏工作区：占满父级剩余高度，棋盘只能撑到可用区域为止。 */
 .board-panel--fit-height {
   height: 100%;
   min-height: 0;
@@ -921,25 +921,19 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 .board-panel__scroll {
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--color-wood-frame);
+  border: 2px solid var(--color-wood-frame);
   border-radius: var(--radius-lg);
-  background: var(--color-wood-deep);
+  background: var(--color-wood-rim);
   box-shadow: var(--shadow-board);
   -webkit-overflow-scrolling: touch;
 }
 
-/*
- * 滚动容器贴合棋盘自身尺寸：默认 100% 时与棋盘等大，不留木色空白带、
- * 不出现任何滚动条；只有放大到超出可用区时，`max-width/max-height`
- * 才把它截到可用区并在这个内层容器里出现滚动条（唯一的滚动点）。
- */
 .board-panel--fit-height .board-panel__scroll {
   flex: 0 1 auto;
   align-self: center;
   width: fit-content;
   max-width: 100%;
   max-height: 100%;
-  /* 允许收缩到可用区以内：放大时滚动条出现在这里，而不是撑破面板。 */
   min-width: 0;
   min-height: 0;
 }
@@ -962,7 +956,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 
 .board__bevel {
   fill: none;
-  stroke: rgb(255 247 228 / 48%);
+  stroke: rgb(255 247 228 / 46%);
   stroke-width: 1.4;
 }
 
@@ -975,7 +969,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 .board__outer-border {
   fill: none;
   stroke: var(--color-grid-outer);
-  stroke-width: 1.55;
+  stroke-width: 1.6;
 }
 
 .board__stars circle {
@@ -989,7 +983,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .influence__dot--black {
@@ -1018,31 +1012,41 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   stroke: #1b1713;
 }
 
-/* 浅色描边在暖木底上对比偏弱，用极轻的暗投影提亮边缘（非动画装饰）。 */
 .delta__mark--toward-white {
   stroke: #fffdf7;
   filter: drop-shadow(0 0 1.6px rgb(28 24 21 / 62%));
 }
 
+/* 幽灵预落子：半透明当前执子色 + 精细定位点，清晰提示即将落哪一色且不遮挡势力标记 */
 .hover-target {
   pointer-events: none;
 }
 
-.hover-target__ring {
-  fill: rgb(255 251 240 / 26%);
-  stroke: rgb(36 83 69 / 68%);
-  stroke-width: 1.4;
+.hover-target__ghost--black {
+  fill: rgb(20 24 28 / 38%);
+  stroke: rgb(14 18 22 / 72%);
+  stroke-width: 1.3;
 }
 
-.hover-target__center {
-  fill: rgb(36 83 69 / 75%);
+.hover-target__ghost--white {
+  fill: rgb(255 252 245 / 54%);
+  stroke: rgb(96 84 68 / 72%);
+  stroke-width: 1.3;
+}
+
+.hover-target__dot--black {
+  fill: rgb(255 252 245 / 72%);
+}
+
+.hover-target__dot--white {
+  fill: rgb(32 28 24 / 68%);
 }
 
 .hover-target__dead-ring {
-  fill: none;
-  stroke: var(--color-danger);
-  stroke-width: 1.8;
-  stroke-dasharray: 3.5 2.5;
+  fill: rgb(228 108 92 / 14%);
+  stroke: #b63d2d;
+  stroke-width: 2;
+  stroke-dasharray: 4 2.5;
 }
 
 .stone {
@@ -1086,20 +1090,18 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   stroke-width: 0.8;
 }
 
-/* 显示手数时改为外圈：不与棋子上的数字抢中心位置。 */
 .last-move__ring {
   fill: none;
-  stroke: #c74214;
+  stroke: #d94c1a;
   stroke-width: 2.5;
 }
 
-/* 死子：变淡 + 深色叉线，颜色与形状双重提示。 */
 .stone--dead {
   opacity: 0.42;
 }
 
 .dead-marks__line {
-  stroke: var(--color-danger-strong);
+  stroke: #9b2616;
   stroke-width: 2.6;
   stroke-linecap: round;
 }
@@ -1130,7 +1132,7 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
 
 .cursor__ring {
   fill: none;
-  stroke: var(--color-accent-strong);
+  stroke: #d94c1a;
   stroke-width: 2.4;
   stroke-dasharray: 5 3;
   opacity: 0;
@@ -1145,74 +1147,93 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   cursor: pointer;
 }
 
-.board-panel__footer {
+/* 棋盘底部状态条：坐标读数 + 上下文操作提示 + 紧凑缩放 */
+.board-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 8px 14px;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 2px 0;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
 }
 
-.board-panel__meta {
+.board-bar__status {
   display: flex;
   flex: 1 1 260px;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
   min-width: 0;
 }
 
-.board-panel__hint {
-  color: var(--color-text-muted);
+.board-bar__coord {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
   font-size: 12.5px;
-  line-height: 1.45;
+  white-space: nowrap;
 }
 
-.board-panel__grid-hint {
+.board-bar__coord-label {
   color: var(--color-text-faint);
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 11.5px;
 }
 
-.board-panel__cursor-value {
-  color: var(--color-text-muted);
+.board-bar__coord-value {
+  color: var(--color-accent-strong);
+  font-family: var(--font-mono);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.board-bar__sep {
+  width: 1px;
+  height: 12px;
+  background: var(--color-border-strong);
+}
+
+.board-bar__hint {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .zoom {
   display: inline-flex;
-  gap: 4px;
+  gap: 2px;
   align-items: center;
-  padding: 3px;
-  border: 1px solid var(--color-line);
+  padding: 2px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-control);
+  background: var(--color-surface-inset);
 }
 
 .zoom__label {
-  min-width: 3.3em;
-  padding: 0 6px;
-  color: var(--color-text-muted);
-  font-size: 12.5px;
+  min-width: 3.4em;
+  padding: 0 4px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: center;
 }
 
 .zoom__button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
-  min-height: 34px;
-  padding: 0 8px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text);
-  font-size: 13px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -1227,16 +1248,17 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   height: 14px;
 }
 
-.zoom__button--wide {
-  padding: 0 10px;
-  border-left-color: var(--color-line-subtle);
-  font-size: 12.5px;
+.zoom__button--reset {
+  margin-left: 2px;
+  padding: 0 8px;
+  border-left: 1px solid var(--color-border);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 .zoom__button:hover:not(:disabled) {
-  border-color: var(--color-accent-border);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .zoom__button:disabled {
@@ -1245,14 +1267,15 @@ const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
   opacity: 0.45;
 }
 
-@media (max-width: 520px) {
-  .board-panel__hint {
+@media (max-width: 600px) {
+  .board-bar__sep,
+  .board-bar__hint {
     display: none;
   }
 
   .zoom__button {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 38px;
+    min-height: 38px;
   }
 }
 </style>

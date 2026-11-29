@@ -1,10 +1,8 @@
 <script setup lang="ts">
 /**
- * 图例：说明势力层的颜色约定、本手变化描边、最近落子标记与模式规则。
+ * 图例与快捷操作参考：说明势力层记号、本手变化描边、最近落子标记与当前模式规则边界。
  *
- * 图例本身不含状态；它只描述当前视图里可能出现的记号，并按模式调整规则说明，
- * 避免在规则对局里声称「不判提子」这类矛盾文案。
- * 它由父级的原生 `details` 默认折叠，日常不占侧栏高度，因此文案可以短、按需可说清。
+ * 保持纯展示、无状态；由父级在侧栏或指南抽屉中按需展示。
  */
 
 import { computed } from 'vue';
@@ -25,57 +23,89 @@ const props = defineProps<{
 
 const showsInfluence = computed(() => props.displayMode === 'full');
 const showsDelta = computed(() => props.displayMode !== 'hidden');
+
+const SHORTCUTS = [
+  { keys: ['右键', 'Z'], label: '撤销一手（对比中清除当前槽）' },
+  { keys: ['X'], label: '自由试摆下切换黑/白子' },
+  { keys: ['V'], label: '循环切换势力视图（全盘 / 仅变化 / 隐藏）' },
+  { keys: ['N'], label: '切换棋子手数显示' },
+  { keys: ['C'], label: '进入或退出 A/B 试下（A / B 键切槽）' },
+  { keys: ['方向键'], label: '棋盘内移动游标，Enter/空格落子，Home 回天元' },
+] as const;
 </script>
 
 <template>
-  <section class="legend" aria-label="图例说明">
-    <ul class="legend__list">
-      <li v-if="showsInfluence" class="legend__item">
-        <span class="legend__swatch legend__swatch--black" aria-hidden="true"></span>
-        <span><strong>偏黑空点</strong>：蓝色实心菱形，越大越明显。</span>
-      </li>
-      <li v-if="showsInfluence" class="legend__item">
-        <span class="legend__swatch legend__swatch--white" aria-hidden="true"></span>
-        <span><strong>偏白空点</strong>：青绿空心菱形，越大越明显。</span>
-      </li>
-      <li v-if="showsInfluence" class="legend__item">
-        <span class="legend__swatch legend__swatch--neutral" aria-hidden="true"></span>
-        <span><strong>虚线小环</strong>：双方影响接近，不是安全地带。</span>
-      </li>
-      <li v-if="showsDelta" class="legend__item">
-        <span class="legend__swatch legend__swatch--delta-black" aria-hidden="true"></span>
-        <span><strong>深色方框</strong>：本手之后此处更偏黑。</span>
-      </li>
-      <li v-if="showsDelta" class="legend__item">
-        <span class="legend__swatch legend__swatch--delta-white" aria-hidden="true"></span>
-        <span><strong>浅色方框</strong>：本手之后此处更偏白。</span>
-      </li>
-      <li v-if="displayMode === 'hidden'" class="legend__item">
-        <span class="legend__swatch legend__swatch--off" aria-hidden="true"></span>
-        <span>势力与变化已隐藏，只显示棋子和最近落子。</span>
-      </li>
-      <li class="legend__item">
-        <span class="legend__swatch legend__swatch--last" aria-hidden="true"></span>
-        <span><strong>最近落子</strong>：棋子中心小点；显示手数时改为外圈。</span>
-      </li>
-      <li v-if="showNumbers" class="legend__item">
-        <span class="legend__swatch legend__swatch--number" aria-hidden="true">7</span>
-        <span><strong>手数</strong>：只标在现存棋子上，被提的棋子不残留；停着占手数不占点。</span>
-      </li>
-      <li v-if="markDead" class="legend__item">
-        <span class="legend__swatch legend__swatch--dead" aria-hidden="true"></span>
-        <span><strong>已标死</strong>：点击棋子按整块切换，再点取消。</span>
-      </li>
-    </ul>
+  <section class="legend" aria-label="图例与操作说明">
+    <div class="legend__group">
+      <h3 class="legend__heading">盘面记号</h3>
+      <ul class="legend__list">
+        <li v-if="showsInfluence" class="legend__item">
+          <span class="legend__swatch legend__swatch--black" aria-hidden="true"></span>
+          <span><strong>偏黑空点</strong>：蓝色实心菱形，越大表示黑方影响越强。</span>
+        </li>
+        <li v-if="showsInfluence" class="legend__item">
+          <span class="legend__swatch legend__swatch--white" aria-hidden="true"></span>
+          <span><strong>偏白空点</strong>：青绿空心菱形，越大表示白方影响越强。</span>
+        </li>
+        <li v-if="showsInfluence" class="legend__item">
+          <span class="legend__swatch legend__swatch--neutral" aria-hidden="true"></span>
+          <span><strong>虚线小环</strong>：双方影响接近，仍属于焦灼交界，非安全地带。</span>
+        </li>
+        <li v-if="showsDelta" class="legend__item">
+          <span class="legend__swatch legend__swatch--delta-black" aria-hidden="true"></span>
+          <span><strong>深色方框</strong>：本手落下后，该空点势力更偏向黑方。</span>
+        </li>
+        <li v-if="showsDelta" class="legend__item">
+          <span class="legend__swatch legend__swatch--delta-white" aria-hidden="true"></span>
+          <span><strong>浅色方框</strong>：本手落下后，该空点势力更偏向白方。</span>
+        </li>
+        <li v-if="displayMode === 'hidden'" class="legend__item">
+          <span class="legend__swatch legend__swatch--off" aria-hidden="true"></span>
+          <span>势力与变化层已隐藏，仅呈现棋子与最近一手。</span>
+        </li>
+        <li class="legend__item">
+          <span class="legend__swatch legend__swatch--last" aria-hidden="true"></span>
+          <span><strong>最近落子</strong>：棋子中心小点；开启手数时自动改为外圈。</span>
+        </li>
+        <li v-if="showNumbers" class="legend__item">
+          <span class="legend__swatch legend__swatch--number" aria-hidden="true">7</span>
+          <span><strong>手数</strong>：只标在现存棋子上，提子不残留；停着占手数不占点。</span>
+        </li>
+        <li v-if="markDead" class="legend__item">
+          <span class="legend__swatch legend__swatch--dead" aria-hidden="true"></span>
+          <span><strong>已标死</strong>：点击棋子按整块切换死子，再点取消。</span>
+        </li>
+      </ul>
+    </div>
 
-    <p v-if="ruleMode" class="legend__note">
-      规则对局自动轮流：提子、禁占点、禁自杀、简单劫生效；不判死活与双活，数子按中国规则、白贴 7.5，
-      由玩家标死并确认。
-    </p>
-    <p v-else-if="alternateMode" class="legend__note">
-      黑白轮流自动换色：提子、禁占点、禁自杀、简单劫生效；不判死活、不数子、不判全局同形。
-    </p>
-    <p v-else class="legend__note">试摆不判提子、禁入或打劫，棋子不会因规则被提掉。</p>
+    <div class="legend__group">
+      <h3 class="legend__heading">当前模式规则</h3>
+      <p v-if="ruleMode" class="legend__note">
+        规则对局自动轮流：提子、禁占点、禁自杀、简单劫生效；不判死活与双活，数子按中国规则、白贴 7.5，
+        由玩家手动标死并确认。
+      </p>
+      <p v-else-if="alternateMode" class="legend__note">
+        黑白轮流自动换色：提子、禁占点、禁自杀、简单劫生效；不判死活、不数子、不判全局同形。
+      </p>
+      <p v-else class="legend__note">
+        自由试摆可随时切换黑白或同色连摆，不判提子、禁入或打劫，适合拆解布局变化。
+      </p>
+      <p class="legend__caveat">
+        声明：所有势力标记仅为固定尺度示意，<strong>非地盘、非胜率，不判断死活</strong>。
+      </p>
+    </div>
+
+    <div class="legend__group">
+      <h3 class="legend__heading">桌面快捷键</h3>
+      <ul class="legend__shortcuts">
+        <li v-for="item in SHORTCUTS" :key="item.label" class="legend__shortcut">
+          <span class="legend__keys">
+            <kbd v-for="k in item.keys" :key="k">{{ k }}</kbd>
+          </span>
+          <span class="legend__shortcut-desc">{{ item.label }}</span>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>
 
@@ -83,7 +113,21 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 .legend {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+}
+
+.legend__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.legend__heading {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .legend__list {
@@ -96,7 +140,7 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   display: flex;
   gap: 9px;
   align-items: flex-start;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: 12.5px;
   line-height: 1.48;
 }
@@ -112,7 +156,7 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   height: 20px;
   margin-top: 1px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgb(89 65 39 / 18%);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 22%);
 }
 
 .legend__swatch--black,
@@ -136,7 +180,7 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 }
 
 .legend__swatch--white::before {
-  border: 1.6px solid var(--color-influence-white);
+  border: 1.7px solid var(--color-influence-white);
 }
 
 .legend__swatch--neutral {
@@ -160,14 +204,15 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 }
 
 .legend__swatch--off {
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-xs);
-  background: var(--color-surface-muted);
+  background: var(--color-surface-inset);
 }
 
 .legend__swatch--last {
   position: relative;
   background: radial-gradient(circle at 34% 30%, #ffffff 0%, #f5efe2 58%, #dcd3c1 100%);
-  border: 1px solid var(--color-stone-white-edge);
+  border: 1px solid #998f7e;
   box-shadow: none;
 }
 
@@ -187,8 +232,8 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--color-stone-black-edge);
-  background: radial-gradient(circle at 34% 30%, #4d565b 0%, #23282c 52%, #111518 100%);
+  border: 1px solid #090c0f;
+  background: radial-gradient(circle at 34% 30%, #5c666d 0%, #24292e 54%, #101418 100%);
   color: #fdfaf3;
   font-size: 11px;
   font-weight: 650;
@@ -199,9 +244,8 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 
 .legend__swatch--dead {
   position: relative;
-  border: 1px solid var(--color-line-strong);
-  background: var(--color-surface-muted);
-  opacity: 0.8;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-elevated);
   box-shadow: none;
 }
 
@@ -210,9 +254,9 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 14px;
+  width: 13px;
   height: 2.2px;
-  background: var(--color-danger-strong);
+  background: var(--color-danger);
   border-radius: 1px;
   content: '';
 }
@@ -226,10 +270,43 @@ const showsDelta = computed(() => props.displayMode !== 'hidden');
 }
 
 .legend__note {
-  padding-top: 8px;
-  border-top: 1px solid var(--color-line-subtle);
-  color: var(--color-text-faint);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.52;
+}
+
+.legend__caveat {
+  padding: 8px 10px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.48;
+}
+
+.legend__shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.legend__shortcut {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.legend__keys {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+  min-width: 72px;
+}
+
+.legend__shortcut-desc {
+  line-height: 1.4;
 }
 </style>

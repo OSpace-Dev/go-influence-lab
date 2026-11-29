@@ -1,0 +1,405 @@
+<script setup lang="ts">
+/**
+ * 顶部工作区导航栏：品牌标识、三模式主导航（带边界说明）、核心边界声明与指南抽屉入口。
+ *
+ * 职责聚焦：把高层的「模式选择」与「非地盘/非胜率声明」收敛进单行紧凑顶栏，
+ * 释放下方纵深空间给 19 路棋盘本身。
+ */
+
+import { computed } from 'vue';
+
+export type WorkspaceMode = 'free' | 'alternate' | 'rule';
+
+const props = defineProps<{
+  mode: WorkspaceMode;
+  guideOpen: boolean;
+}>();
+
+const emit = defineEmits<{
+  'update:mode': [mode: WorkspaceMode];
+  toggleGuide: [];
+}>();
+
+const MODE_OPTIONS = [
+  {
+    value: 'free',
+    label: '自由试摆',
+    caption: '随心换色 · 无规则限制',
+    title: '自由试摆：黑白随时切换，同色可连摆，不判提子/禁入/打劫',
+  },
+  {
+    value: 'alternate',
+    label: '黑白轮流',
+    caption: '自动换色 · 规则生效',
+    title: '黑白轮流：空盘黑先、自动换色；提子、禁入、简单劫生效，不数子',
+  },
+  {
+    value: 'rule',
+    label: '规则对局',
+    caption: '独立盘面 · 停着数子',
+    title: '规则对局：独立盘面，自动轮流、提子、禁入、简单劫、停着与标死数子',
+  },
+] as const satisfies readonly {
+  value: WorkspaceMode;
+  label: string;
+  caption: string;
+  title: string;
+}[];
+
+const modeSummary = computed(() => {
+  if (props.mode === 'rule') {
+    return '规则对局：提子 / 禁入 / 简单劫 / 中国数子（不判死活）';
+  }
+  if (props.mode === 'alternate') {
+    return '黑白轮流：提子 / 禁入 / 简单劫生效（不判死活与全局同形）';
+  }
+  return '自由试摆：不判提子、禁入与打劫，适合快速拆解布局';
+});
+</script>
+
+<template>
+  <header class="topbar">
+    <div class="topbar__brand">
+      <span class="topbar__mark" aria-hidden="true">
+        <svg class="topbar__mark-svg" viewBox="0 0 28 28">
+          <rect x="1" y="1" width="26" height="26" rx="7" class="topbar__mark-board" />
+          <path d="M9 5v18M19 5v18M5 9h18M5 19h18" class="topbar__mark-grid" />
+          <circle cx="9.5" cy="9.5" r="4.2" class="topbar__mark-black" />
+          <circle cx="18.5" cy="18.5" r="4.2" class="topbar__mark-white" />
+        </svg>
+      </span>
+      <div class="topbar__identity">
+        <div class="topbar__title-row">
+          <h1 class="topbar__title">手·势</h1>
+          <span class="topbar__edition">19 路围棋布局台</span>
+        </div>
+        <p class="topbar__mode-desc">{{ modeSummary }}</p>
+      </div>
+    </div>
+
+    <nav class="topbar__modes" aria-label="工作模式">
+      <div class="mode-switch" role="group" aria-label="切换模式">
+        <button
+          v-for="option in MODE_OPTIONS"
+          :key="option.value"
+          type="button"
+          class="mode-switch__btn"
+          :class="{ 'mode-switch__btn--active': mode === option.value }"
+          :aria-pressed="mode === option.value"
+          :title="option.title"
+          @click="emit('update:mode', option.value)"
+        >
+          <span class="mode-switch__label">{{ option.label }}</span>
+          <span class="mode-switch__caption">{{ option.caption }}</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="topbar__right">
+      <span
+        class="disclaimer-pill"
+        title="势力层仅按固定衰减尺度示意周围影响，不代表实地目数或 AI 胜率"
+      >
+        <span class="disclaimer-pill__dot" aria-hidden="true"></span>
+        势力示意 · 非地盘 · 非胜率 · 不判死活
+      </span>
+
+      <button
+        type="button"
+        class="guide-trigger"
+        :class="{ 'guide-trigger--active': guideOpen }"
+        :aria-expanded="guideOpen"
+        aria-controls="workspace-guide-drawer"
+        title="打开或关闭图例、规则与快捷键说明 (?)"
+        @click="emit('toggleGuide')"
+      >
+        <svg class="guide-trigger__icon" viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r="7.2" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path
+            d="M7.3 7.1a1.85 1.85 0 1 1 2.8 1.58c-.62.38-1.1.77-1.1 1.42v.3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+          <circle cx="9" cy="12.7" r="0.9" fill="currentColor" />
+        </svg>
+        <span class="guide-trigger__label">图例与快捷键</span>
+      </button>
+    </div>
+  </header>
+</template>
+
+<style scoped>
+.topbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto minmax(220px, 1fr);
+  gap: 12px 18px;
+  align-items: center;
+  padding: 10px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.topbar__brand {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  min-width: 0;
+}
+
+.topbar__mark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  box-shadow: var(--shadow-control);
+}
+
+.topbar__mark-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.topbar__mark-board {
+  fill: var(--color-wood);
+  stroke: var(--color-wood-frame);
+  stroke-width: 1.2;
+}
+
+.topbar__mark-grid {
+  stroke: var(--color-grid);
+  stroke-width: 0.95;
+  stroke-opacity: 0.6;
+}
+
+.topbar__mark-black {
+  fill: #1b2025;
+  stroke: #090c0f;
+  stroke-width: 0.7;
+}
+
+.topbar__mark-white {
+  fill: #fcfaf2;
+  stroke: #9e9382;
+  stroke-width: 0.8;
+}
+
+.topbar__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.topbar__title-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.topbar__title {
+  color: var(--color-text);
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.topbar__edition {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.topbar__mode-desc {
+  color: var(--color-text-faint);
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__modes {
+  justify-self: center;
+}
+
+.mode-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+}
+
+.mode-switch__btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 102px;
+  min-height: 40px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.mode-switch__btn:hover:not(.mode-switch__btn--active) {
+  background: var(--color-surface-elevated);
+  color: var(--color-text);
+}
+
+.mode-switch__btn--active {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.mode-switch__label {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.mode-switch__caption {
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+  line-height: 1.15;
+}
+
+.mode-switch__btn--active .mode-switch__caption {
+  color: var(--color-accent-strong);
+  opacity: 0.85;
+}
+
+.topbar__right {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.disclaimer-pill {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.disclaimer-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  flex: none;
+}
+
+.guide-trigger {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.guide-trigger:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.guide-trigger--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.guide-trigger__icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+@media (max-width: 1220px) {
+  .topbar {
+    grid-template-columns: auto 1fr;
+    gap: 10px 14px;
+  }
+
+  .topbar__modes {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+
+  .mode-switch {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .mode-switch__btn {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px;
+  }
+
+  .topbar__right {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .disclaimer-pill {
+    font-size: 11px;
+  }
+
+  .mode-switch__caption {
+    display: none;
+  }
+
+  .mode-switch__btn {
+    min-height: 40px;
+    padding: 6px 8px;
+  }
+}
+</style>

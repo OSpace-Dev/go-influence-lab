@@ -3,13 +3,10 @@
  * 中国数子法面板：对局中的盘面估算与终局的确认计分。
  *
  * 关键约束：
- * - **未确认不宣布胜负**。对局中只给「按盘面几何的估算」，并明确说明它不代表
- *   实地；终局手动标死并由玩家「确认计分」后才显示结论，且结论旁永久标注
- *   由玩家确认。
+ * - 未确认不宣布胜负。对局中只给「按盘面几何的估算」，并明确说明不代表实地与胜负；
+ *   终局手动标死并由玩家「确认计分」后才显示结论，且永久标注由玩家确认。
  * - 死子由玩家在棋盘上标记，本面板只读不写；返回修改死子要解除冻结。
  * - 提子数只展示、不参与计分（中国规则），贴目固定 7.5 并标出。
- *
- * 文案克制：规则本身的必要说明只在这里出现一次，不再由侧栏其他面板复述。
  */
 
 import { computed, shallowRef } from 'vue';
@@ -38,7 +35,6 @@ const emit = defineEmits<{
   reopen: [];
 }>();
 
-/** 估算明细默认折叠：布局时不鼓励把几何估算当输赢读。 */
 const estimateOpen = shallowRef(false);
 
 const isPlaying = computed(() => props.phase === 'playing');
@@ -47,7 +43,6 @@ const isConfirmed = computed(() => props.phase === 'confirmed');
 
 function row(label: string, side: 'black' | 'white'): Readonly<{ label: string; value: string }> {
   const score = props.score[side];
-  // 白方总分含贴目，明细里必须同时出现「+ 贴 7.5」，否则算式与结果对不上。
   const komiPart =
     side === 'white' ? ` + 贴 ${formatPoints(score.total - score.stones - score.territory)}` : '';
   return {
@@ -62,12 +57,15 @@ const whiteRow = computed(() => row('白', 'white'));
 
 <template>
   <section class="score" aria-labelledby="score-heading">
-    <h2 id="score-heading" class="score__title">中国数子法</h2>
+    <div class="score__head">
+      <h2 id="score-heading" class="score__title">中国数子法</h2>
+      <span class="score__komi">白贴 {{ formatPoints(RULE_KOMI) }}</span>
+    </div>
     <p class="score__meta">
-      活子 + 单色边界空点，白贴 {{ formatPoints(RULE_KOMI) }} 点（固定）；提子数只展示，不计分。
+      活子 + 单色边界空点，贴目固定；提子数只展示、不计分。
     </p>
 
-    <!-- 对局中：只给几何估算，折叠展示，且不宣布胜者。 -->
+    <!-- 对局中：折叠几何估算，不宣布胜负 -->
     <template v-if="isPlaying">
       <button
         type="button"
@@ -109,13 +107,15 @@ const whiteRow = computed(() => row('白', 'white'));
       </template>
     </template>
 
-    <!-- 终局未确认：请玩家标死，不能把结果当结论。 -->
+    <!-- 终局未确认：请玩家标死 -->
     <template v-if="isFinished">
       <p class="score__warning">
-        双方连续停着，请在棋盘上点击整块死子（再点取消）。
+        双方已连续停着，请在棋盘上点击整块死子（再点取消）。
         <strong>死活与双活由你判断</strong>，确认计分后结果冻结。
       </p>
-      <p class="score__status" role="status">已标死 <strong>{{ deadCount }}</strong> 子；改动后需重新确认。</p>
+      <p class="score__status" role="status">
+        已标死 <strong>{{ deadCount }}</strong> 子 · 改动后需重新确认
+      </p>
 
       <dl class="score__table">
         <div class="score__row">
@@ -138,7 +138,7 @@ const whiteRow = computed(() => row('白', 'white'));
         </div>
       </dl>
 
-      <button type="button" class="button button--primary" @click="emit('confirm')">
+      <button type="button" class="score__btn score__btn--primary" @click="emit('confirm')">
         确认计分
       </button>
       <p class="score__fineprint">
@@ -146,7 +146,7 @@ const whiteRow = computed(() => row('白', 'white'));
       </p>
     </template>
 
-    <!-- 已确认：结论永久带「由玩家确认」标注。 -->
+    <!-- 已确认：结论永久带「由玩家确认」标注 -->
     <template v-if="isConfirmed">
       <p class="score__verdict">{{ verdictText(score) }}</p>
       <p class="score__status">结果由玩家标死并确认，非自动裁决。</p>
@@ -172,7 +172,7 @@ const whiteRow = computed(() => row('白', 'white'));
         </div>
       </dl>
 
-      <button type="button" class="button" @click="emit('reopen')">
+      <button type="button" class="score__btn" @click="emit('reopen')">
         返回修改死子
       </button>
     </template>
@@ -186,6 +186,13 @@ const whiteRow = computed(() => row('白', 'white'));
   gap: 9px;
 }
 
+.score__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .score__title {
   color: var(--color-text);
   font-size: 13.5px;
@@ -193,8 +200,19 @@ const whiteRow = computed(() => row('白', 'white'));
   letter-spacing: 0.03em;
 }
 
+.score__komi {
+  padding: 2px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-inset);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .score__meta {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.48;
 }
@@ -207,14 +225,14 @@ const whiteRow = computed(() => row('白', 'white'));
   background: var(--color-danger-soft);
   color: var(--color-danger-strong);
   font-size: 12.5px;
-  line-height: 1.52;
+  line-height: 1.5;
 }
 
 .score__warning--muted {
-  border-color: var(--color-line);
-  border-left-color: var(--color-line-strong);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
+  border-color: var(--color-border);
+  border-left-color: var(--color-border-strong);
+  background: var(--color-surface-inset);
+  color: var(--color-text-secondary);
 }
 
 .score__warning strong {
@@ -225,13 +243,12 @@ const whiteRow = computed(() => row('白', 'white'));
   align-self: flex-start;
   min-height: 34px;
   padding: 5px 11px;
-  border: 1px solid var(--color-line-strong);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface-elevated);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: 12.5px;
-  font-weight: 500;
-  box-shadow: var(--shadow-control);
+  font-weight: 550;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -241,44 +258,47 @@ const whiteRow = computed(() => row('白', 'white'));
 
 .score__toggle:hover {
   border-color: var(--color-accent-border);
-  background: var(--color-accent-soft);
+  background: var(--color-surface-hover);
   color: var(--color-accent-strong);
 }
 
 .score__status {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.score__status strong {
+  color: var(--color-accent-strong);
 }
 
 .score__table {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--color-line-subtle);
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-elevated);
+  background: var(--color-surface-inset);
 }
 
 .score__row {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   justify-content: space-between;
   align-items: baseline;
 }
 
 .score__label {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
 }
 
 .score__value {
-  margin: 0;
   color: var(--color-text);
-  font-size: 12.5px;
+  font-family: var(--font-mono);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -286,10 +306,11 @@ const whiteRow = computed(() => row('白', 'white'));
 .score__note {
   margin-left: 4px;
   color: var(--color-text-faint);
+  font-family: var(--font-sans);
 }
 
 .score__verdict {
-  padding: 8px 11px;
+  padding: 10px 12px;
   border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-sm);
   background: var(--color-accent-soft);
@@ -300,22 +321,21 @@ const whiteRow = computed(() => row('白', 'white'));
 }
 
 .score__fineprint {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   line-height: 1.48;
 }
 
-.button {
+.score__btn {
   min-height: 38px;
   padding: 8px 12px;
-  border: 1px solid var(--color-line-strong);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface-elevated);
   color: var(--color-text);
   font-size: 13px;
-  font-weight: 550;
-  box-shadow: var(--shadow-control);
+  font-weight: 600;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -323,22 +343,22 @@ const whiteRow = computed(() => row('白', 'white'));
     color var(--duration-fast) var(--ease-standard);
 }
 
-.button:hover {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
+.score__btn:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-hover);
   color: var(--color-accent-strong);
 }
 
-.button--primary {
+.score__btn--primary {
   border-color: var(--color-accent);
   background: var(--color-accent);
-  color: #fdfbf7;
-  font-weight: 600;
+  color: var(--color-accent-text);
+  font-weight: 700;
 }
 
-.button--primary:hover {
+.score__btn--primary:hover {
   border-color: var(--color-accent-strong);
   background: var(--color-accent-strong);
-  color: #fdfbf7;
+  color: var(--color-accent-text);
 }
 </style>
