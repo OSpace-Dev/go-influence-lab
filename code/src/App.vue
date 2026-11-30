@@ -84,8 +84,12 @@ function openStudy(): void {
   studyOpen.value = true;
 }
 
+/** 顶栏只在非研习状态下存在，返回后再把焦点交回入口按钮。 */
+const headerRef = useTemplateRef<InstanceType<typeof WorkspaceHeader>>('headerRef');
+
 function exitStudy(): void {
   studyOpen.value = false;
+  void nextTick(() => headerRef.value?.focusStudyTrigger());
 }
 
 const fitViewport = useFitViewport();
@@ -571,6 +575,7 @@ watch(boardMode, () => {
 
     <template v-else>
       <WorkspaceHeader
+        ref="headerRef"
         :mode="boardMode"
         :guide-open="guideOpen"
         :study-active="studyOpen"

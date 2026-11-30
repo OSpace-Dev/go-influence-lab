@@ -28,6 +28,14 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput');
+/** 未导入时的选文件按钮：退出导入后焦点回到这里，而不是掉到 body。 */
+const pickButton = useTemplateRef<HTMLButtonElement>('pickButton');
+
+function focusPick(): void {
+  pickButton.value?.focus({ preventScroll: false });
+}
+
+defineExpose({ focusPick });
 
 const record = computed(() => props.session.record.value);
 const title = computed(() => (record.value === null ? null : recordTitle(record.value)));
@@ -124,6 +132,7 @@ function onFileChange(event: Event): void {
       </p>
 
       <button
+        ref="pickButton"
         type="button"
         class="btn btn--accent btn--block"
         :disabled="session.loading.value"
@@ -136,6 +145,7 @@ function onFileChange(event: Event): void {
         导入的棋谱<strong>没有教学层</strong>：只回放着法与棋谱自带批注，本工具不生成讲解、评价或胜率。
         导入后默认打开<strong>全盘势力示意</strong>（固定半径几何模型，非地盘、非胜率、不判死活），
         可用棋盘上方的「全盘势力 / 仅本手变化 / 隐藏」随时切换，侧栏另有双方读数。
+        回放时点棋盘下方的「从第 N 手试下」可以自己的下法接着摆（本地临时变化，不写回棋谱）。
       </p>
     </template>
 
@@ -176,11 +186,14 @@ function onFileChange(event: Event): void {
         </li>
       </ul>
 
-      <!-- 当前手批注：纯文本，不解析 HTML -->
+      <!-- 当前手批注：纯文本，不解析 HTML。试下期间不显示本手批注，避免把原谱批注误认成对试下的点评。 -->
       <div v-if="session.currentComment.value !== null" class="sgf-comment">
         <span class="sgf-comment__tag">本手批注（棋谱原文）</span>
         <p class="sgf-comment__text">{{ session.currentComment.value }}</p>
       </div>
+      <p v-else-if="session.trialActive.value" class="sgf-comment__empty">
+        试下中：原谱没有针对这些试下手的批注（锚点那一手的原谱批注见右侧试下明细卡片）。
+      </p>
       <p v-else-if="session.step.value > 0" class="sgf-comment__empty">
         这一手在棋谱里没有批注。
       </p>

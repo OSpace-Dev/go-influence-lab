@@ -23,8 +23,6 @@ const props = defineProps<{
   lessons: readonly StudyLesson[];
   lesson: StudyLesson;
   step: number;
-  totalMoves: number;
-  displayStepNumber: number;
   activeCheckpoint: StudyCheckpoint | null;
   stage: StudyStage;
   prediction: StudyPrediction;
@@ -132,9 +130,7 @@ const trialColorLabel = computed(() =>
         <h2 id="study-guide-heading" class="card__title">
           {{ activeCheckpoint ? activeCheckpoint.title : '主线回放与研习点' }}
         </h2>
-        <span class="card__badge">
-          {{ displayStepNumber }} / {{ totalMoves }} 手
-        </span>
+        <!-- 手数读数已在棋盘旁常驻，这里不再重复一枚数字徽章 -->
       </div>
 
       <!-- 研习点快速定位 -->
@@ -155,7 +151,7 @@ const trialColorLabel = computed(() =>
       <!-- 情况 A：普通回放浏览态 -->
       <div v-if="activeCheckpoint === null" class="browse-box">
         <p class="browse-box__text">
-          当前处于主线浏览（已走 {{ step }} 手，累计提子 黑 {{ captures.black }} / 白 {{ captures.white }}）。
+          当前处于主线浏览（累计提子 黑 {{ captures.black }} / 白 {{ captures.white }}）。
           可逐手进退观看上下文，或直接跳到研习点进行观察思考。
         </p>
         <button

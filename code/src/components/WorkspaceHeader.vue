@@ -6,7 +6,7 @@
  * 释放下方纵深空间给 19 路棋盘本身。
  */
 
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 
 export type WorkspaceMode = 'free' | 'alternate' | 'rule';
 
@@ -57,6 +57,15 @@ const modeSummary = computed(() => {
   }
   return '自由试摆：不判提子、禁入与打劫，适合快速拆解布局';
 });
+
+/** 研习工作区返回后由 `App` 把焦点交回入口按钮，避免焦点掉到 body。 */
+const studyTriggerRef = useTemplateRef<HTMLButtonElement>('studyTriggerRef');
+
+function focusStudyTrigger(): void {
+  studyTriggerRef.value?.focus({ preventScroll: false });
+}
+
+defineExpose({ focusStudyTrigger });
 </script>
 
 <template>
@@ -99,6 +108,7 @@ const modeSummary = computed(() => {
 
     <div class="topbar__right">
       <button
+        ref="studyTriggerRef"
         type="button"
         class="study-trigger"
         :class="{ 'study-trigger--active': studyActive }"

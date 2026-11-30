@@ -74,6 +74,11 @@ const props = defineProps<{
    * 三种模式与 A/B 试下共用父级的同一个设置，切换不动盘面。
    */
   stoneStyle?: StoneStyle;
+  /**
+   * 只读展示：为 `true` 时不显示幽灵预落子（这在回放里会被误读成「可以落子」）。
+   * 点击仍会抛 `place`，由父级用自己的文案解释为什么现在不能落子。
+   */
+  readOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -95,9 +100,12 @@ const svgRef = useTemplateRef<SVGSVGElement>('board');
 
 /**
  * 棋盘可用区：只读观测其宽高，用于把棋盘正方形适配进一屏工作区。
+ * `scroll` 容器本身带 2px 木框边框，适配边长时需扣掉边框占位，
+ * 避免 `svg` 刚好等于外盒宽高而被边框挤出 4px 滚动条。
  */
 const frameRef = useTemplateRef<HTMLDivElement>('frame');
 const frameSize = useElementSize(frameRef);
+const BOARD_SCROLL_BORDER = 4;
 
 const STONE_RADIUS = 13.7;
 const HIT_RADIUS = CELL_SIZE / 2;
@@ -183,6 +191,10 @@ const hoverCenter = computed(() => {
   if (index === null) {
     return null;
   }
+  // 只读展示不画幽灵预落子：否则会让人以为这里可以直接落子。
+  if (props.readOnly === true && props.markDead !== true) {
+    return null;
+  }
   const hasStone = (props.board[index] ?? null) !== null;
   if (props.markDead === true) {
     return hasStone ? (CENTERS[index] ?? null) : null;
@@ -206,8 +218,8 @@ const cursor = shallowRef(CENTER_INDEX);
 
 const boardSize = computed(() =>
   fitBoardSize(
-    frameSize.value.width,
-    props.fitHeight ? frameSize.value.height : null,
+    Math.max(0, frameSize.value.width - BOARD_SCROLL_BORDER),
+    props.fitHeight ? Math.max(0, frameSize.value.height - BOARD_SCROLL_BORDER) : null,
     zoom.value,
   ),
 );
@@ -461,6 +473,16 @@ function onBoardLeave(): void {
 }
 
 const zoomLabel = computed(() => `${Math.round(zoom.value * 100)}%`);
+
+/**
+ * 把键盘焦点交给棋盘：工作区进入、退出试下或切换视图后由父级调用，
+ * 让方向键 / Enter 可以立刻接着用，不必先 Tab 找棋盘。
+ */
+function focusBoard(): void {
+  svgRef.value?.focus({ preventScroll: true });
+}
+
+defineExpose({ focusBoard });
 </script>
 
 <template>

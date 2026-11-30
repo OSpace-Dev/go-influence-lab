@@ -5,27 +5,35 @@
  * - 完全持有独立 `useStudySession` 状态（外部只传入 `stoneStyle` 与 `fitHeight`）；
  * - 顶部提供清晰「返回原工作区」按钮与边界声明，返回时原模式与盘面原样保留；
  * - 内部独立维护轻提示条，不污染原工作区的通知、历史或快捷键。
+ * - 反馈只用于**错误与必要操作说明**：落子、试下、撤销等成功结果由棋盘与
+ *   紧贴棋盘的读数条直接体现，不再另弹成功提示。
  *
  * 导入棋谱时的势力可见性（与内置棋例刻意不同）：
  * - 回放工具条上常驻「全盘势力 / 仅本手变化 / 隐藏」切换，进入即可发现；
  * - 侧栏用 `ForceBalancePanel` 给出双方势力读数，与棋盘读同一帧的
  *   `board` + `influence`，不重算、不另取局面；
  * - 内置原创棋例依旧是「研习显示辅助」里的可选开关，默认关闭。
+ *
+ * 试下的入口与临时状态：
+ * - 入口与状态都在紧贴棋盘下方的 `StudyTrialBar`（返回原谱 > 撤销一手 > 清空）；
+ * - 主行动是「返回原谱」，撤销一手做成大而易点的按钮，清空弱化成文字按钮；
+ * - 试下期间主线导航停用，避免静默丢掉本地变化。
  */
 
-import { computed, shallowRef, watch } from 'vue';
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
 import ForceBalancePanel from './ForceBalancePanel.vue';
 import GoBoard from './GoBoard.vue';
 import SgfImportPanel from './SgfImportPanel.vue';
 import StudySidebar from './StudySidebar.vue';
+import StudyTrialBar from './StudyTrialBar.vue';
 import { useSgfImportSession } from '../composables/useSgfImportSession';
 import { useStudySession } from '../composables/useStudySession';
-import { formatCoordinate } from '../domain/board';
 import { summarizeInfluence } from '../ui/influenceSummary';
 import { countChangedPoints, type DisplayMode } from '../ui/presentation';
 import { failureMessage } from '../ui/rulePresentation';
 import type { StoneStyle } from '../ui/stoneStyle';
+import { formatProgressAnnouncement, formatProgressLabel } from '../ui/trialPresentation';
 
 const props = defineProps<{
   fitHeight: boolean;
@@ -40,6 +48,25 @@ const emit = defineEmits<{
 
 const study = useStudySession();
 const sgf = useSgfImportSession();
+
+/**
+ * 进入焦点：淡入后把焦点放到棋盘，键盘用户不必先 Tab 找位置；
+ * 返回时 `App` 负责把焦点交还给入口按钮，避免焦点丢到 body。
+ */
+const boardRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardRef');
+const trialBarRef = useTemplateRef<InstanceType<typeof StudyTrialBar>>('trialBarRef');
+const importPanelRef = useTemplateRef<InstanceType<typeof SgfImportPanel>>('importPanelRef');
+
+function focusBoard(): void {
+  boardRef.value?.focusBoard();
+}
+
+/** 退出试下后把焦点给回入口，而不是掉到 body 或留在已消失的按钮上。 */
+function focusTrialEntry(): void {
+  trialBarRef.value?.focusEntry();
+}
+
+void nextTick(() => focusBoard());
 
 /** 导入的棋谱优先展示；为 false 时完全走内置原创棋例。 */
 const importActive = computed(() => sgf.record.value !== null);
@@ -75,8 +102,9 @@ const progress = computed(() =>
     ? {
         step: sgf.displayStepNumber.value,
         total: sgf.totalMoves.value,
-        canBack: sgf.canStepBack.value,
-        canForward: sgf.canStepForward.value,
+        // 试下期间主线导航一律停用：否则会静默丢掉本地变化。
+        canBack: sgf.canStepBack.value && !trialActive.value,
+        canForward: sgf.canStepForward.value && !trialActive.value,
       }
     : {
         step: study.displayStepNumber.value,
@@ -94,7 +122,11 @@ const changedPointsCount = computed(() =>
   countChangedPoints(boardSource.value.moveDelta),
 );
 
-/** 导入时回放工具条上的势力视图；内置棋例仍用侧栏的独立开关。 */
+/** 试下分支读数：锚点手数固定，试下手数逐手累积，原谱手数不受影响。 */
+const trialActive = computed(() => importActive.value && sgf.trialActive.value);
+const trialMoveCount = computed(() => sgf.trial.value?.moves.length ?? 0);
+
+/** 导入时回放工具条上的视图切换；内置棋例仍用侧栏的独立开关。 */
 const IMPORT_DISPLAY_OPTIONS = [
   { value: 'full', label: '全盘势力' },
   { value: 'delta', label: '仅本手变化' },
@@ -114,25 +146,27 @@ function clearFeedback(): void {
   feedbackIsError.value = false;
 }
 
-const stageBadge = computed(() => {
-  if (importActive.value) {
-    return '本地棋谱回放 · 仅主线';
-  }
-  switch (study.stage.value) {
-    case 'prompt':
-      return '研习点 · 观察提问';
-    case 'revealed':
-      return '已揭示示范着';
-    case 'trial':
-      return '试下一手（不改主线）';
-    default:
-      return '主线回放';
-  }
-});
+/** 屏幕阅读器只播报变化的那一位；视觉读数仍由上方 step-pill 展示。 */
+const progressAnnouncement = computed(() =>
+  formatProgressAnnouncement({
+    step: sgf.step.value,
+    total: progress.value.total,
+    trialActive: trialActive.value,
+    trialMoveCount: trialMoveCount.value,
+  }),
+);
+
+/** 手数读数：与试下条共用同一套映射，避免两处口径不一致。 */
+const progressLabel = computed(() =>
+  formatProgressLabel({ step: progress.value.step, total: progress.value.total }),
+);
 
 const boardHint = computed(() => {
   if (importActive.value) {
-    return '本地棋谱回放：用上方按钮逐手进退，右键退一手；导入的记录不可落子改棋。';
+    if (trialActive.value) {
+      return `试下中：点合法空点继续试下（第 ${sgf.displayStepNumber.value} 手），右键撤销一手；主线导航已停用。`;
+    }
+    return `本地棋谱回放：用上方按钮逐手进退，右键退一手；点「从第 ${sgf.step.value} 手试下」可在不改原谱的前提下试自己的下法。`;
   }
   switch (study.stage.value) {
     case 'prompt':
@@ -148,7 +182,10 @@ const boardHint = computed(() => {
 
 const boardAriaHint = computed(() => {
   if (importActive.value) {
-    return '本地棋谱回放：用上方「上一手」「下一手」按钮浏览主线，方向键仅移动焦点，不支持落子。';
+    if (trialActive.value) {
+      return '棋谱试下中：方向键移动焦点，Enter 或空格按规则试下一手，右键撤销最近一手试下；此时主线导航已停用。';
+    }
+    return '本地棋谱回放：用上方「上一手」「下一手」按钮浏览主线，方向键仅移动焦点；要先落子请点「从第 N 手试下」进入本地试下。';
   }
   if (study.stage.value === 'prompt') {
     return '棋谱研习提问阶段：方向键移动焦点，Enter 或空格选择候选点，不直接改写主线。';
@@ -161,21 +198,41 @@ const boardAriaHint = computed(() => {
 
 function onBoardPlace(index: number): void {
   if (importActive.value) {
-    setFeedback('导入的棋谱是只读记录：只能逐手回放，不能在盘上落子或改棋。', true);
+    // 未进入试下：回放严格只读。用错误样式指出原因并给出准确入口，
+    // 入口按钮本身也在紧贴棋盘处的试下条上，不用再去上面找。
+    if (!trialActive.value) {
+      setFeedback(
+        `这是只读回放：点「从第 ${sgf.step.value} 手试下」即可在不改原谱的前提下试自己的下法。`,
+        true,
+      );
+      return;
+    }
+    const outcome = sgf.playTrialAt(index);
+    if (!outcome.ok) {
+      if (outcome.reason === 'not-trial') {
+        setFeedback('当前不在试下状态：请先在棋盘下方点「从第 N 手试下」。', true);
+        return;
+      }
+      setFeedback(failureMessage(outcome.reason, index), true);
+      return;
+    }
+    // 成功落子由棋盘与试下条（手数 / 轮次）直接体现，不再另弹成功提示。
+    clearFeedback();
     return;
   }
   const outcome = study.handleBoardClick(index);
   if (!outcome.ok) {
     if (outcome.reason === 'not-interactive') {
-      setFeedback('当前处于主线浏览：请先跳到研习点，再选择预测点或试下一手。', false);
+      setFeedback('当前处于主线浏览：请先跳到研习点，再选择预测点或试下一手。', true);
       return;
     }
     setFeedback(failureMessage(outcome.reason, index), true);
     return;
   }
 
+  // 预测点已由侧栏与棋盘标记同步展示；只有提子这种必要信息才继续报。
   if (outcome.kind === 'predicted') {
-    setFeedback(`已记录你的预测点 ${formatCoordinate(index)}，随时可在右侧揭示示范着对照。`, false);
+    clearFeedback();
     return;
   }
 
@@ -192,6 +249,15 @@ function onBoardPlace(index: number): void {
 
 function onBoardContextUndo(): void {
   if (importActive.value) {
+    if (trialActive.value) {
+      if (trialMoveCount.value === 0) {
+        setFeedback('试下还没有落子：点合法空点试下，或点「返回原谱」退出试下。', true);
+        return;
+      }
+      sgf.undoTrialMove();
+      clearFeedback();
+      return;
+    }
     if (sgf.canStepBack.value) {
       sgf.stepBack();
     }
@@ -200,7 +266,7 @@ function onBoardContextUndo(): void {
   }
   if (study.stage.value === 'trial') {
     study.returnToDemo();
-    setFeedback('已回到当前研习点的示范着。', false);
+    clearFeedback();
     return;
   }
   if (study.stage.value === 'prompt' && study.prediction.value !== null) {
@@ -221,12 +287,14 @@ function onSelectLesson(lessonId: string): void {
   }
   study.selectLesson(lessonId);
   clearFeedback();
+  void nextTick(() => focusBoard());
 }
 
 async function onPickSgfFile(file: File): Promise<void> {
   const ok = await sgf.loadFile(file);
   if (ok) {
     clearFeedback();
+    void nextTick(() => focusBoard());
     return;
   }
   // 导入失败：盘面、手数与内置棋例一律保持不变。
@@ -236,6 +304,45 @@ async function onPickSgfFile(file: File): Promise<void> {
 function onExitImport(): void {
   sgf.clearImport();
   clearFeedback();
+  // 导入面板退出后回到「选择本地 SGF 文件」，否则焦点会掉到 body。
+  void nextTick(() => importPanelRef.value?.focusPick());
+}
+
+/** 在当前手数开启本地试下：锚点固定，试下手数逐手累积，原谱一律不改。 */
+function onStartTrial(): void {
+  if (!importActive.value) {
+    return;
+  }
+  if (!sgf.startTrial()) {
+    return;
+  }
+  clearFeedback();
+  void nextTick(() => focusBoard());
+}
+
+function onUndoTrialMove(): void {
+  if (trialMoveCount.value === 0) {
+    return;
+  }
+  sgf.undoTrialMove();
+  clearFeedback();
+}
+
+/** 清空试下：丢弃全部试下手，锚点不动（不重新锚定当前手数），可重新试下。 */
+function onClearTrial(): void {
+  if (trialMoveCount.value === 0) {
+    return;
+  }
+  sgf.clearTrial();
+  clearFeedback();
+}
+
+/** 一键回到原谱同手：丢弃试下分支，手数停在锚点。 */
+function onReturnToRecord(): void {
+  sgf.returnToRecord();
+  clearFeedback();
+  // 焦点回到「从第 N 手试下」入口：用户下一步最可能再试一次。
+  void nextTick(() => focusTrialEntry());
 }
 
 function onJumpCheckpoint(checkpointId: string): void {
@@ -244,6 +351,7 @@ function onJumpCheckpoint(checkpointId: string): void {
   }
   study.jumpToCheckpoint(checkpointId);
   clearFeedback();
+  void nextTick(() => focusBoard());
 }
 
 function onStepBack(): void {
@@ -314,7 +422,13 @@ function onReturnToDemo(): void {
 }
 
 watch(
-  () => [study.lesson.value.id, study.step.value, sgf.step.value, sgf.record.value],
+  () => [
+    study.lesson.value.id,
+    study.step.value,
+    sgf.step.value,
+    sgf.record.value,
+    sgf.trial.value?.anchorStep,
+  ],
   () => {
     clearFeedback();
   },
@@ -347,7 +461,11 @@ watch(
         <div class="study-topbar__title-wrap">
           <h1 class="study-topbar__title">棋谱研习</h1>
           <span class="study-topbar__sub">
-            {{ importActive ? '本地棋谱只读回放 · 独立工作区' : '原创 19 路教学棋例 · 独立工作区' }}
+            {{
+              importActive
+                ? '本地棋谱回放 · 独立工作区'
+                : '原创 19 路教学棋例 · 独立工作区'
+            }}
           </span>
         </div>
       </div>
@@ -363,13 +481,31 @@ watch(
       <section id="board-region" class="study-stage" aria-labelledby="study-board-heading">
         <h2 id="study-board-heading" class="visually-hidden">研习棋盘区域</h2>
 
+        <!-- 试下：入口、锚点、轮次与关键动作都在回放工具栏之前，首屏可见 -->
+        <StudyTrialBar
+          v-if="importActive"
+          ref="trialBarRef"
+          :active="trialActive"
+          :anchor-step="sgf.trial.value?.anchorStep ?? sgf.step.value"
+          :anchor-coordinate="sgf.trial.value?.anchorCoordinate ?? null"
+          :anchor-color="sgf.trial.value?.anchorColor ?? null"
+          :trial-move-count="trialMoveCount"
+          :step="sgf.step.value"
+          :next-color="sgf.nextColor.value"
+          :can-start-trial="sgf.canStartTrial.value"
+          @start="onStartTrial"
+          @undo="onUndoTrialMove"
+          @clear="onClearTrial"
+          @return-to-record="onReturnToRecord"
+        />
+
         <div class="study-dock" role="toolbar" aria-label="研习回放控制">
           <div class="study-dock__nav">
             <button
               type="button"
               class="dock-btn"
               :disabled="!progress.canBack"
-              title="回到开局"
+              :title="trialActive ? '试下中已停用主线导航：请先撤销试下或返回原谱' : '回到开局'"
               @click="onGoToStart"
             >
               开局
@@ -378,19 +514,26 @@ watch(
               type="button"
               class="dock-btn"
               :disabled="!progress.canBack"
-              title="退一手"
+              :title="trialActive ? '试下中已停用主线导航：请先撤销试下或返回原谱' : '退一手'"
               @click="onStepBack"
             >
               上一手
             </button>
-            <span class="step-pill" aria-live="polite">
-              第 <strong>{{ progress.step }}</strong> / {{ progress.total }} 手
+
+            <!-- 手数：非试下时是棋盘旁唯一一处读数；试下时整块交给下方试下条 -->
+            <span v-if="!trialActive" class="step-pill">
+              <strong>{{ progressLabel.head }}</strong>
+              <span class="step-pill__total">{{ progressLabel.tail }}</span>
             </span>
+            <p class="visually-hidden" role="status" aria-live="polite">
+              {{ progressAnnouncement }}
+            </p>
+
             <button
               type="button"
               class="dock-btn"
               :disabled="!progress.canForward"
-              title="进一手"
+              :title="trialActive ? '试下中已停用主线导航：请先撤销试下或返回原谱' : '进一手'"
               @click="onStepForward"
             >
               下一手
@@ -399,7 +542,7 @@ watch(
               type="button"
               class="dock-btn"
               :disabled="!progress.canForward"
-              title="跳到终局"
+              :title="trialActive ? '试下中已停用主线导航：请先撤销试下或返回原谱' : '跳到终局'"
               @click="onGoToEnd"
             >
               终局
@@ -407,17 +550,7 @@ watch(
           </div>
 
           <div class="study-dock__status">
-            <span
-              class="stage-tag"
-              :class="{
-                'stage-tag--prompt': !importActive && study.stage.value === 'prompt',
-                'stage-tag--trial': !importActive && study.stage.value === 'trial',
-              }"
-            >
-              {{ stageBadge }}
-            </span>
-
-            <!-- 导入棋谱：势力视图直接放在回放工具条，导入后第一眼即可切换 -->
+            <!-- 势力视图：导入后第一眼即可切换 -->
             <div
               v-if="importActive"
               class="dock-seg"
@@ -450,11 +583,12 @@ watch(
           </div>
         </div>
 
+        <!-- 反馈只保留错误与必要说明；成功结果由棋盘与上方读数直接体现 -->
         <p
           v-if="feedback"
           class="study-notice"
           :class="{ 'study-notice--error': feedbackIsError }"
-          role="status"
+          :role="feedbackIsError ? 'alert' : 'status'"
           aria-live="polite"
         >
           <span>{{ feedback }}</span>
@@ -470,6 +604,7 @@ watch(
 
         <div class="study-stage__board">
           <GoBoard
+            ref="boardRef"
             :board="boardSource.board"
             :influence="boardSource.influence"
             :move-delta="boardSource.moveDelta"
@@ -480,6 +615,7 @@ watch(
             :numbers="boardSource.numbers"
             :show-numbers="boardSource.showNumbers"
             :stone-style="props.stoneStyle"
+            :read-only="importActive && !trialActive"
             :hint="boardHint"
             :aria-hint="boardAriaHint"
             @place="onBoardPlace"
@@ -491,6 +627,7 @@ watch(
       <!-- 右侧教学引导栏（导入时切换为棋谱信息，教学层完全让位） -->
       <div class="study-sidebar-wrap">
         <SgfImportPanel
+          ref="importPanelRef"
           :session="sgf"
           :active="importActive"
           @pick="onPickSgfFile"
@@ -509,13 +646,55 @@ watch(
           </p>
         </section>
 
+        <!-- 试下明细：锚点已固定在棋盘下方的试下条，这里只列变化与提子 -->
+        <section v-if="importActive && trialActive && sgf.trial.value" class="study-card study-trial">
+          <h2 class="study-trial__title">
+            本地试下变化（锚点第 {{ sgf.trial.value.anchorStep }} 手，原谱不改）
+          </h2>
+
+          <p v-if="trialMoveCount === 0" class="study-trial__empty">
+            还没有试下：点棋盘上任意合法空点落子，右键可撤销一手。
+          </p>
+
+          <template v-else>
+            <p class="study-trial__meta">
+              已试下 {{ trialMoveCount }} 手 · 提子 黑
+              {{ sgf.trial.value.captures.black }} / 白 {{ sgf.trial.value.captures.white }}
+            </p>
+
+            <ol class="study-trial__list">
+              <li
+                v-for="move in sgf.trial.value.moves"
+                :key="`trial-${move.stepNumber}`"
+                class="study-trial__item"
+              >
+                <span class="study-trial__no">{{ move.stepNumber }}</span>
+                <span class="study-trial__stone" :class="`study-trial__stone--${move.color}`">
+                  {{ move.color === 'black' ? '黑' : '白' }}
+                </span>
+                <span class="study-trial__coord">{{ move.coordinate }}</span>
+                <span v-if="move.capturedCount > 0" class="study-trial__capture">
+                  提 {{ move.capturedCount }}
+                </span>
+              </li>
+            </ol>
+          </template>
+
+          <p v-if="sgf.trial.value.anchorComment" class="study-trial__comment">
+            <span class="study-trial__comment-tag">锚点那一手的原谱批注</span>
+            {{ sgf.trial.value.anchorComment }}
+          </p>
+
+          <p class="study-trial__note">
+            试下是本页面的临时变化，<strong>不写回棋谱、不影响主线</strong>；试下期间主线进退已停用，避免无意丢变化。提子/禁入/简单劫与对局规则一致。
+          </p>
+        </section>
+
         <StudySidebar
           v-if="!importActive"
           :lessons="study.lessons"
           :lesson="study.lesson.value"
           :step="study.step.value"
-          :total-moves="study.totalMoves.value"
-          :display-step-number="study.displayStepNumber.value"
           :active-checkpoint="study.activeCheckpoint.value"
           :stage="study.stage.value"
           :prediction="study.prediction.value"
@@ -721,24 +900,152 @@ watch(
   font-weight: 650;
 }
 
+/* 试下明细卡片：锚点与操作在棋盘旁的试下条，这里只列变化与提子 */
+.study-trial {
+  gap: 10px;
+}
+
+.study-trial__title {
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.study-trial__meta {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.study-trial__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  list-style: none;
+  max-height: 190px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.study-trial__item {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.study-trial__no {
+  flex: none;
+  min-width: 2.4em;
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.study-trial__stone {
+  flex: none;
+  min-width: 1.4em;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.study-trial__stone--black {
+  color: var(--color-text);
+}
+
+.study-trial__stone--white {
+  color: var(--color-text-muted);
+}
+
+.study-trial__coord {
+  color: var(--color-accent-strong);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.study-trial__capture {
+  padding: 0 5px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.study-trial__empty {
+  color: var(--color-text-faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.study-trial__comment {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-inset);
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.study-trial__comment-tag {
+  color: var(--color-text-faint);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.study-trial__note {
+  padding: 8px 10px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .step-pill {
   display: inline-flex;
-  gap: 3px;
+  flex-wrap: wrap;
+  gap: 5px;
   align-items: baseline;
   min-height: 34px;
   padding: 5px 11px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-surface-inset);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .step-pill strong {
   color: var(--color-accent-strong);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.step-pill__total {
+  color: var(--color-text-muted);
 }
 
 /* 回放工具条内的势力视图切换：与 App 的 Action Dock 保持一致的分段控件手感 */
@@ -808,28 +1115,6 @@ watch(
   font-weight: 700;
 }
 
-.stage-tag {
-  padding: 4px 9px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-inset);
-  color: var(--color-text-secondary);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.stage-tag--prompt {
-  border-color: var(--color-accent-border);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
-}
-
-.stage-tag--trial {
-  border-color: var(--color-info-border);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-}
-
 .study-notice {
   display: flex;
   gap: 10px;
@@ -875,6 +1160,71 @@ watch(
   .study-workspace {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
+  }
+}
+
+@media (max-width: 720px) {
+  .study-topbar {
+    gap: 8px 12px;
+    padding: 9px 12px;
+  }
+
+  .study-topbar__left {
+    gap: 8px 10px;
+  }
+
+  .back-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+
+  .study-disclaimer-pill {
+    display: none;
+  }
+
+  .study-workspace {
+    gap: 12px;
+  }
+}
+
+/* 手机：回放工具条与试下条均不横向溢出，按钮维持 44px 触控高度 */
+@media (max-width: 560px) {
+  .study-dock {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .study-dock__nav,
+  .study-dock__status {
+    width: 100%;
+  }
+
+  .dock-btn,
+  .step-pill {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+
+  .step-pill {
+    flex: 1 1 100%;
+    order: -1;
+    justify-content: center;
+  }
+
+  .dock-seg {
+    flex: 1 1 100%;
+  }
+
+  .dock-seg__btn {
+    flex: 1 1 0;
+    min-height: 40px;
+  }
+
+  .study-notice {
+    align-items: flex-start;
+    padding: 8px 10px;
+    font-size: 12px;
   }
 }
 
