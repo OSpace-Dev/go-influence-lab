@@ -1,0 +1,16 @@
+# Optional overlay; deploy/katago-deploy.sh selects it from .env.
+services:
+  katago:
+    environment:
+      KATAGO_HUMAN_MODEL: /models/human.bin.gz
+      KATAGO_HUMAN_MODEL_SHA256: "${KATAGO_HUMAN_MODEL_SHA256:-}"
+    volumes:
+      - type: bind
+        source: ${KATAGO_HUMAN_MODEL_PATH:?Set the absolute WSL path to the Human SL model}
+        target: /models/human.bin.gz
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # A rejected Human SL warmup may be followed by a main-only warmup.
+      start_period: 130s

@@ -14,12 +14,14 @@ const props = defineProps<{
   mode: WorkspaceMode;
   guideOpen: boolean;
   studyActive?: boolean;
+  aiActive?: boolean;
 }>();
 
 const emit = defineEmits<{
   'update:mode': [mode: WorkspaceMode];
   toggleGuide: [];
   openStudy: [];
+  openAi: [];
 }>();
 
 const MODE_OPTIONS = [
@@ -58,14 +60,19 @@ const modeSummary = computed(() => {
   return '自由试摆：不判提子、禁入与打劫，适合快速拆解布局';
 });
 
-/** 研习工作区返回后由 `App` 把焦点交回入口按钮，避免焦点掉到 body。 */
+/** 研习或人机工作区返回后由 `App` 把焦点交回对应入口按钮，避免焦点掉到 body。 */
 const studyTriggerRef = useTemplateRef<HTMLButtonElement>('studyTriggerRef');
+const aiTriggerRef = useTemplateRef<HTMLButtonElement>('aiTriggerRef');
 
 function focusStudyTrigger(): void {
   studyTriggerRef.value?.focus({ preventScroll: false });
 }
 
-defineExpose({ focusStudyTrigger });
+function focusAiTrigger(): void {
+  aiTriggerRef.value?.focus({ preventScroll: false });
+}
+
+defineExpose({ focusStudyTrigger, focusAiTrigger });
 </script>
 
 <template>
@@ -107,6 +114,39 @@ defineExpose({ focusStudyTrigger });
     </nav>
 
     <div class="topbar__right">
+      <button
+        ref="aiTriggerRef"
+        type="button"
+        class="ai-trigger"
+        :class="{ 'ai-trigger--active': aiActive }"
+        :aria-pressed="aiActive"
+        title="进入独立的 19 路人机对局工作区（需要本地 KataGo 服务，保留当前盘面）"
+        @click="emit('openAi')"
+      >
+        <svg class="ai-trigger__icon" viewBox="0 0 18 18" aria-hidden="true">
+          <rect
+            x="2.8"
+            y="3.8"
+            width="12.4"
+            height="10.4"
+            rx="2.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.45"
+          />
+          <circle cx="6.8" cy="9" r="1.2" fill="currentColor" />
+          <circle cx="11.2" cy="9" r="1.2" fill="currentColor" />
+          <path
+            d="M9 1.9v1.9M6.2 14.2v1.6M11.8 14.2v1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span class="ai-trigger__label">人机对局</span>
+      </button>
+
       <button
         ref="studyTriggerRef"
         type="button"
@@ -354,6 +394,44 @@ defineExpose({ focusStudyTrigger });
   height: 6px;
   border-radius: 50%;
   background: var(--color-accent);
+  flex: none;
+}
+
+.ai-trigger {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.ai-trigger:hover {
+  border-color: var(--color-accent);
+  background: rgb(224 166 75 / 22%);
+  color: var(--color-text);
+}
+
+.ai-trigger--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.ai-trigger__icon {
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 

@@ -1,0 +1,42 @@
+name: go-influence-katago
+services:
+  katago:
+    image: ${KATAGO_IMAGE:-go-influence-katago:local}
+    platform: linux/amd64
+    build: .
+    init: true
+    gpus: all
+    ports:
+      - "127.0.0.1:${KATAGO_PORT:-18765}:8080"
+    environment:
+      PUBLIC_PORT: "${KATAGO_PORT:-18765}"
+      KATAGO_MODEL: /models/model.bin.gz
+      KATAGO_MODEL_SHA256: "${KATAGO_MODEL_SHA256:?Set the verified model SHA-256}"
+    volumes:
+      - type: bind
+        source: ${KATAGO_MODEL_PATH:?Set the absolute WSL path to the verified model}
+        target: /models/model.bin.gz
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: ${KATAGO_CPUS:-4}
+    mem_limit: ${KATAGO_MEMORY:-2g}
+    pids_limit: 128
+    stop_grace_period: 20s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    healthcheck:
+      test: [CMD, node, -e, "const {get}=require('node:http');const port=Number(process.env.PUBLIC_PORT);get('http://127.0.0.1:8080/api/katago/health',{headers:{host:port===80?'127.0.0.1':'127.0.0.1:'+port},signal:AbortSignal.timeout(2000)},r=>{let body='';r.setEncoding('utf8');r.on('data',chunk=>body+=chunk);r.on('end',()=>{try{process.exitCode=r.statusCode===200&&JSON.parse(body).ready===true?0:1}catch{process.exitCode=1}})}).on('error',()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 65s

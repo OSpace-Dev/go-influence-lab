@@ -10,6 +10,7 @@
 
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
+import AiGameWorkspace from './components/AiGameWorkspace.vue';
 import AreaScorePanel from './components/AreaScorePanel.vue';
 import BoardActionDock from './components/BoardActionDock.vue';
 import BoardLegend from './components/BoardLegend.vue';
@@ -65,8 +66,10 @@ const boardMode = shallowRef<WorkspaceMode>('free');
 const isRule = computed(() => boardMode.value === 'rule');
 const isAlternate = computed(() => boardMode.value === 'alternate');
 
-/** 独立棋谱研习工作区开关：切入时冻结并隐藏原会话，返回时原模式与盘面原样保留。 */
+/** 独立棋谱研习 / 人机对局工作区开关：切入时冻结并隐藏原会话，返回时原模式与盘面原样保留。 */
 const studyOpen = shallowRef(false);
+const aiOpen = shallowRef(false);
+const overlayWorkspaceOpen = computed(() => studyOpen.value || aiOpen.value);
 
 const returnModeLabel = computed(() => {
   if (boardMode.value === 'rule') {
@@ -81,15 +84,28 @@ const returnModeLabel = computed(() => {
 function openStudy(): void {
   guideOpen.value = false;
   confirmingClear.value = false;
+  aiOpen.value = false;
   studyOpen.value = true;
 }
 
-/** 顶栏只在非研习状态下存在，返回后再把焦点交回入口按钮。 */
+function openAi(): void {
+  guideOpen.value = false;
+  confirmingClear.value = false;
+  studyOpen.value = false;
+  aiOpen.value = true;
+}
+
+/** 顶栏只在主工作区存在，返回后再把焦点交回对应入口按钮。 */
 const headerRef = useTemplateRef<InstanceType<typeof WorkspaceHeader>>('headerRef');
 
 function exitStudy(): void {
   studyOpen.value = false;
   void nextTick(() => headerRef.value?.focusStudyTrigger());
+}
+
+function exitAi(): void {
+  aiOpen.value = false;
+  void nextTick(() => headerRef.value?.focusAiTrigger());
 }
 
 const fitViewport = useFitViewport();
@@ -511,7 +527,7 @@ function closeGuide(): void {
 }
 
 useWorkspaceShortcuts({
-  enabled: () => !studyOpen.value,
+  enabled: () => !overlayWorkspaceOpen.value,
   undo: onUndo,
   toggleColor: () => {
     if (boardMode.value === 'free' && !isComparing.value) {
@@ -562,7 +578,7 @@ watch(boardMode, () => {
 </script>
 
 <template>
-  <div class="studio" :class="{ 'studio--study': studyOpen }">
+  <div class="studio" :class="{ 'studio--study': overlayWorkspaceOpen }">
     <a class="studio__skip" href="#board-region">跳到棋盘</a>
 
     <StudyWorkspace
@@ -573,15 +589,25 @@ watch(boardMode, () => {
       @exit="exitStudy"
     />
 
+    <AiGameWorkspace
+      v-else-if="aiOpen"
+      :fit-height="fitViewport"
+      :stone-style="stoneStyle"
+      :return-label="returnModeLabel"
+      @exit="exitAi"
+    />
+
     <template v-else>
       <WorkspaceHeader
         ref="headerRef"
         :mode="boardMode"
         :guide-open="guideOpen"
         :study-active="studyOpen"
+        :ai-active="aiOpen"
         @update:mode="onModeChange"
         @toggle-guide="toggleGuide"
         @open-study="openStudy"
+        @open-ai="openAi"
       />
 
       <main class="workspace">

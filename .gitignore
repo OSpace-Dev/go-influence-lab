@@ -1,6 +1,7 @@
 # JavaScript dependencies and build output
 node_modules/
 dist/
+server-dist/
 coverage/
 *.tsbuildinfo
 
@@ -10,6 +11,11 @@ coverage/
 !.env.example
 *.local
 *.log
+/deploy/katago-artifacts/*
+!/deploy/katago-artifacts/README.md
+
+# Deployment state (update history, env backup); never committed
+.deploy-state/
 
 # OS metadata
 .DS_Store
