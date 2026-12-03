@@ -27,14 +27,19 @@ export function fromGtp(value: unknown): Move | undefined {
   return (BOARD_SIZE - Number(value.slice(1))) * BOARD_SIZE + columns.indexOf(value.charAt(0));
 }
 
-export function replay(moves: readonly Move[]): RulePosition | undefined {
+export function replayHistory(moves: readonly Move[]): RulePosition | undefined {
   let position = createRulePosition();
   for (const move of moves) {
     const result = playRuleAction(position, move);
     if (!result.ok) return undefined;
     position = result.position;
   }
-  return position.consecutivePasses < 2 ? position : undefined;
+  return position;
+}
+
+export function replay(moves: readonly Move[]): RulePosition | undefined {
+  const position = replayHistory(moves);
+  return position && position.consecutivePasses < 2 ? position : undefined;
 }
 
 export function makeQuery(id: string, moves: readonly Move[], visits: number, humanLevel?: HumanLevel) {

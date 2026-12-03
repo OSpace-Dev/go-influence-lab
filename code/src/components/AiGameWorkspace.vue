@@ -1,37 +1,45 @@
 <script setup lang="ts">
 /**
- * 人机对局工作区：独立于试摆/黑白轮流/规则对局/棋谱研习的人机会话。
+ * 人机对局工作区（支持多局 SQLite 存档与续下）：
  *
- * 复用现有组件与视觉体系：
- * - `GoBoard`：棋盘渲染、缩放、手数、势力示意层、终局标死交互；
- * - `ForceBalancePanel`：与 AI 无关的几何势力示意读数；
- * - `AreaScorePanel`：连续两次停着后的手动标死与中国数子（不把 AI 预测当终局裁决）。
- *
- * 交互原则：
- * - 状态清晰可见：初始化 / 轮到你 / KataGo 思考中 / 可重试 / 引擎不可用 / 已结束；
- * - AI 思考或未就绪时锁定棋盘，不显示幽灵预落子，防止重复落子；
- * - 悔棋始终退回上一玩家决策点（AI 先手第 1 手后不可悔）；
- * - 退出工作区时自动中止在途请求，返回原工作区并保留原盘面。
+ * 核心流程与边界：
+ * - 进入工作区不自动 POST 建空局；用户可点击「继续上局」、在「我的棋局」列表里任选一盘，
+ *   或在选好执子与棋力后点击「新开一局」创建独立记录（旧局永远不被覆盖）。
+ * - 玩家落子/停着先串行保存再请求 KataGo 应手；AI 响应后再保存；保存中/保存失败/409 冲突
+ *   在界面清晰可见，并提供「重试保存」与「重新载入」恢复入口。
+ * - 已结束棋局可随时打开查看盘面与数子结果，认输或归档均不丢失记录。
+ * - 离开工作区或切换棋局时立即中止在途请求并清空待写队列，防止串写。
  */
 
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue';
 
+import type { GameFilter, GameRecord } from '../api/gamesClient';
 import type { AiLevel } from '../api/katagoClient';
 import { useAiGame } from '../composables/useAiGame';
+import { useGameLibrary } from '../composables/useGameLibrary';
 import type { Color } from '../domain/board';
 import { createBoard, formatCoordinate } from '../domain/board';
 import { calculateInfluence, calculateMoveDelta } from '../domain/influence';
 import {
   AI_LEVEL_OPTIONS,
+  defaultAiLevel,
   getAiLevelOption,
   isAiLevelAvailable,
 } from '../ui/aiLevels';
+import {
+  formatGameTime,
+  gameLevelLabel,
+  gameMoveCountLabel,
+  gamePlayerSideLabel,
+  gameStatusLabel,
+} from '../ui/gameLibraryPresentation';
 import { summarizeInfluence } from '../ui/influenceSummary';
 import { countChangedPoints, type DisplayMode } from '../ui/presentation';
 import { actionLabel, failureMessage } from '../ui/rulePresentation';
 import type { StoneStyle } from '../ui/stoneStyle';
 import AreaScorePanel from './AreaScorePanel.vue';
 import ForceBalancePanel from './ForceBalancePanel.vue';
+import GameLibraryPanel from './GameLibraryPanel.vue';
 import GoBoard from './GoBoard.vue';
 
 const props = defineProps<{
@@ -45,13 +53,33 @@ const emit = defineEmits<{
   exit: [];
 }>();
 
-const ai = useAiGame();
+const library = useGameLibrary();
+
+const ai = useAiGame({
+  onRecordSynced(record) {
+    library.upsertRecord(record);
+  },
+});
+
+/** 新局表单草稿（与当前已打开棋局解耦，改草稿不会改动或覆盖已打开的棋局）。 */
+const newGameColor = shallowRef<Color>('black');
+const newGameLevel = shallowRef<AiLevel>('practice');
+let newGameLevelExplicit = false;
+
+/** 正在载入的目标棋局 ID（供列表按钮展示载入态）。 */
+const loadingGameId = shallowRef<string | null>(null);
+
+/** 当前局标题内联编辑态。 */
+const editingActiveTitle = shallowRef(false);
+const activeTitleDraft = shallowRef('');
+const activeTitleInputRef = useTemplateRef<HTMLInputElement>('activeTitleInputRef');
 
 const boardRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardRef');
 void nextTick(() => boardRef.value?.focusBoard());
 
 onBeforeUnmount(() => {
   ai.cancelPending();
+  library.cancelPending();
 });
 
 const EMPTY_BOARD = createBoard([]);
@@ -71,15 +99,13 @@ const COLOR_OPTIONS = [
   { value: 'white', label: '我执白后' },
 ] as const satisfies readonly { value: Color; label: string }[];
 
-/** 认输 / 换边重开 / 切换棋力重开二次确认，避免误触清空正在进行的棋局。 */
-const pendingConfirm = shallowRef<
-  | null
-  | { kind: 'resign' }
-  | { kind: 'restart'; nextColor: Color; nextLevel: AiLevel }
->(null);
-const confirmPrimaryRef = useTemplateRef<HTMLButtonElement>('confirmPrimaryRef');
+/** 认输二次确认。 */
+const confirmingResign = shallowRef(false);
+const confirmResignRef = useTemplateRef<HTMLButtonElement>('confirmResignRef');
 
+const hasActiveGame = computed(() => ai.activeRecord.value !== null);
 const currentLevelOption = computed(() => getAiLevelOption(ai.level.value));
+const newGameLevelOption = computed(() => getAiLevelOption(newGameLevel.value));
 const isEngineReady = computed(() => ai.engineStatus.value === 'ready');
 const showHumanUnavailableHint = computed(
   () => isEngineReady.value && !ai.humanReady.value,
@@ -113,16 +139,90 @@ const changedPointsCount = computed(() => countChangedPoints(moveDelta.value));
 const markDead = computed(() => ai.canMarkDead.value);
 const boardReadOnly = computed(() => ai.isBoardLocked.value && !markDead.value);
 
+const canCreateNewGame = computed(
+  () =>
+    !library.isUnavailable.value &&
+    !ai.isCreatingGame.value &&
+    !ai.isLoadingGame.value &&
+    (!isEngineReady.value || isAiLevelAvailable(newGameLevel.value, ai.humanReady.value)),
+);
+
+const recentActiveGame = computed(() => library.recentActiveGame.value);
+const canContinueRecent = computed(
+  () =>
+    recentActiveGame.value !== null &&
+    recentActiveGame.value.id !== ai.activeGameId.value &&
+    !ai.isLoadingGame.value,
+);
+
 type StatusTone = 'ready' | 'thinking' | 'warning' | 'error' | 'done';
 
 const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail: string }>>(() => {
+  if (ai.isCreatingGame.value) {
+    return {
+      tone: 'thinking',
+      title: '正在创建新棋局…',
+      detail: '将在本机棋局库中建立独立存档，不覆盖任何旧局。',
+    };
+  }
+
+  if (ai.isLoadingGame.value) {
+    return {
+      tone: 'thinking',
+      title: '正在载入棋局…',
+      detail: '正在恢复盘面、手数、提子与对局状态。',
+    };
+  }
+
+  if (!hasActiveGame.value) {
+    if (library.isUnavailable.value) {
+      return {
+        tone: 'error',
+        title: '本机棋局库服务不可用',
+        detail: '当前未连接到本地存档服务（若是纯静态部署则仅支持试摆/规则/研习模式）。',
+      };
+    }
+    if (recentActiveGame.value !== null) {
+      return {
+        tone: 'ready',
+        title: '尚未打开棋局',
+        detail: `可点击「继续上局」恢复「${recentActiveGame.value.title}」，或在右侧列表中任选一盘 / 新开一局。`,
+      };
+    }
+    return {
+      tone: 'ready',
+      title: '尚未打开棋局',
+      detail: '在右侧选择执子与棋力后点击「新开一局」，每盘棋都会独立保存在本机。',
+    };
+  }
+
+  if (ai.isConflict.value) {
+    return {
+      tone: 'error',
+      title: '检测到修订冲突 · 已停止写入',
+      detail:
+        ai.saveError.value?.message ??
+        '这盘棋已在其他标签页更新，请点击「重新载入」获取最新进度，避免覆盖已保存内容。',
+    };
+  }
+
+  if (ai.saveStatus.value === 'error') {
+    return {
+      tone: 'error',
+      title: '保存失败 · 当前改动未入库',
+      detail:
+        ai.saveError.value?.message ??
+        '当前盘面尚未确认保存到本机数据库，请点击「重试保存」或「重新载入」。',
+    };
+  }
+
   if (ai.phase.value === 'resigned') {
     const loser = ai.resignedBy.value === 'black' ? '黑方' : '白方';
     const winner = ai.resignedBy.value === 'black' ? '白方（KataGo）' : '黑方（KataGo）';
     return {
       tone: 'done',
       title: '对局已结束 · 中盘认输',
-      detail: `${loser}认输，${winner}中盘胜。可重新开局。`,
+      detail: `${loser}认输，${winner}中盘胜。本局已保留在棋局库，可随时查看或另开新局。`,
     };
   }
 
@@ -130,15 +230,15 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
     return {
       tone: 'done',
       title: '对局已结束 · 计分已确认',
-      detail: '可在右侧返回修改死子，或重新开局。',
+      detail: '本局已保存在「已结束」列表；可在右侧返回修改死子，或另开一局。',
     };
   }
 
   if (ai.phase.value === 'finished') {
     return {
       tone: 'done',
-      title: '双方连续停着 · 标死数子',
-      detail: '请在棋盘上点击死子并在右侧确认计分，不以 AI 预测作终局裁决。',
+      title: '双方连续停着 · 待确认数子',
+      detail: '请在棋盘上点击死子并在右侧确认计分，死子标记会自动保存为草稿。',
     };
   }
 
@@ -146,7 +246,7 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
     return {
       tone: 'thinking',
       title: '正在检查本地 KataGo 服务',
-      detail: '确认引擎就绪后即可开始对局。',
+      detail: '确认引擎就绪后即可继续落子，当前可浏览已保存盘面。',
     };
   }
 
@@ -154,17 +254,17 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
     return {
       tone: 'warning',
       title: 'KataGo 初始化中',
-      detail: ai.errorInfo.value?.message ?? '引擎正在加载模型，请稍候点击重新检查。',
+      detail: ai.errorInfo.value?.message ?? '引擎正在加载模型，可先浏览盘面，稍候点击重新检查。',
     };
   }
 
   if (ai.engineStatus.value === 'unavailable') {
     return {
       tone: 'error',
-      title: 'KataGo 服务不可用',
+      title: 'KataGo 引擎不可用',
       detail:
         ai.errorInfo.value?.message ??
-        '当前未连接到本地 KataGo 服务（若是纯静态部署则仅支持试摆/规则/研习模式）。',
+        '当前无法连接本地 KataGo 引擎；已保存棋局仍可浏览。',
     };
   }
 
@@ -174,7 +274,15 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
       title: `当前「${currentLevelOption.value.label}」档位不可用`,
       detail:
         ai.errorInfo.value?.message ??
-        '拟人模型当前未就绪，已保留当前盘面；可重新检查服务，或重新开局改选「挑战」。',
+        '拟人模型当前未就绪，已保留盘面供浏览；可重新检查服务，或另开「挑战」新局。',
+    };
+  }
+
+  if (ai.isSaving.value) {
+    return {
+      tone: 'thinking',
+      title: '正在保存进度…',
+      detail: '保存确认后自动继续当前回合。',
     };
   }
 
@@ -182,7 +290,7 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
     return {
       tone: 'thinking',
       title: 'KataGo 思考中…',
-      detail: '等待应手期间棋盘已锁定；可悔棋或重开以取消本次计算。',
+      detail: '玩家着手已保存；等待应手期间棋盘已锁定，可悔棋或切换其他棋局。',
     };
   }
 
@@ -190,7 +298,7 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
     return {
       tone: 'error',
       title: '应手获取失败 · 可重试',
-      detail: ai.errorInfo.value?.message ?? '当前盘面已保留，可重试获取 KataGo 应手或悔棋。',
+      detail: ai.errorInfo.value?.message ?? '你的着手已保存，可重试获取 KataGo 应手或悔棋。',
     };
   }
 
@@ -213,34 +321,68 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
   };
 });
 
+const saveBadge = computed<Readonly<{ tone: 'ok' | 'busy' | 'error'; text: string }>>(() => {
+  if (!hasActiveGame.value) {
+    return { tone: 'ok', text: '未打开棋局' };
+  }
+  if (ai.isConflict.value) {
+    return { tone: 'error', text: '修订冲突 · 需重载' };
+  }
+  if (ai.saveStatus.value === 'error') {
+    return { tone: 'error', text: '保存失败 · 未入库' };
+  }
+  if (ai.isSaving.value) {
+    return { tone: 'busy', text: '保存中…' };
+  }
+  if (ai.hasUnsavedChanges.value) {
+    return { tone: 'busy', text: '待保存' };
+  }
+  return { tone: 'ok', text: `已保存 · rev ${ai.gameRevision.value ?? 0}` };
+});
+
 const boardHint = computed(() => {
+  if (!hasActiveGame.value) {
+    return '尚未打开棋局：在右侧点击「新开一局」或从「我的棋局」选择一盘继续。';
+  }
+  if (ai.isConflict.value) {
+    return '这盘棋已在其他标签页更新，请点击「重新载入」同步最新进度。';
+  }
+  if (ai.saveStatus.value === 'error') {
+    return '当前盘面尚未保存成功，请点击「重试保存」或「重新载入」。';
+  }
   if (markDead.value) {
     return '数子阶段：点击棋子按整块标记或取消死子，完成后在右侧确认计分。';
   }
   if (ai.phase.value === 'confirmed' || ai.phase.value === 'resigned') {
-    return '本局已结束：可点击「重新开局」开始新一盘。';
+    return '本局已结束（只读查看）：可在右侧切换其他棋局或新开一局。';
   }
   if (ai.engineStatus.value !== 'ready') {
-    return '本地 KataGo 服务尚未就绪，棋盘暂不可落子。';
+    return '本地 KataGo 服务尚未就绪，当前可查看盘面，暂不可落子。';
   }
   if (!ai.isCurrentLevelAvailable.value) {
-    return `当前「${currentLevelOption.value.label}」档位不可用，盘面已保留；可重新检查服务或重新开局改选「挑战」。`;
+    return `当前「${currentLevelOption.value.label}」档位不可用，可查看盘面；请重新检查服务或另开「挑战」新局。`;
+  }
+  if (ai.isSaving.value) {
+    return '正在保存当前着手，请稍候…';
   }
   if (ai.isAiThinking.value) {
     return 'KataGo 思考中，棋盘已锁定；右键或点「悔棋」可取消本次计算并退回上一决策点。';
   }
   if (ai.aiTurnStatus.value === 'error') {
-    return 'KataGo 应手中断：当前盘面已保留，请点击「重试应手」或「悔棋」。';
+    return 'KataGo 应手中断：当前盘面已保存，请点击「重试应手」或「悔棋」。';
   }
-  return '人机对局：左键落子，右键悔棋到你上一手之前；两停后手动标死数子。';
+  return '人机对局：左键落子（自动保存），右键悔棋到你上一手之前；两停后手动标死数子。';
 });
 
 const boardAriaHint = computed(() => {
+  if (!hasActiveGame.value) {
+    return '尚未打开人机棋局，请在右侧新建或选择一盘棋。';
+  }
   if (markDead.value) {
     return '人机对局数子阶段：用方向键移动焦点，Enter 或空格切换整块死子。';
   }
   if (ai.isBoardLocked.value) {
-    return '人机对局当前棋盘已锁定，等待 KataGo 应手或引擎就绪。';
+    return '人机对局当前棋盘已锁定，等待保存、KataGo 应手或引擎就绪。';
   }
   return '人机对局：用方向键移动焦点，Enter 或空格落子，右键悔棋到上一玩家决策点。';
 });
@@ -254,6 +396,18 @@ function onBoardPlace(index: number): void {
   }
   const outcome = ai.place(index);
   if (!outcome.ok) {
+    if (outcome.reason === 'no-game') {
+      setLocalNotice('请先在右侧点击「新开一局」或从「我的棋局」打开一盘棋。', true);
+      return;
+    }
+    if (outcome.reason === 'conflict') {
+      setLocalNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', true);
+      return;
+    }
+    if (outcome.reason === 'save-blocked') {
+      setLocalNotice('上一步尚未确认保存，请等待保存完成或点击「重试保存」。', true);
+      return;
+    }
     if (outcome.reason === 'locked') {
       setLocalNotice('KataGo 正在思考或当前未轮到你，棋盘已锁定。', true);
       return;
@@ -264,25 +418,37 @@ function onBoardPlace(index: number): void {
     }
     if (outcome.reason === 'level-unavailable') {
       setLocalNotice(
-        `当前「${currentLevelOption.value.label}」档位依赖的拟人模型未就绪，请重新检查服务或重新开局改选「挑战」。`,
+        `当前「${currentLevelOption.value.label}」档位依赖的拟人模型未就绪，请重新检查服务或另开「挑战」新局。`,
         true,
       );
       return;
     }
     if (outcome.reason === 'resigned') {
-      setLocalNotice('本局已认输结束，请重新开局。', true);
+      setLocalNotice('本局已认输结束，可浏览盘面或另开新局。', true);
       return;
     }
     setLocalNotice(failureMessage(outcome.reason, index), true);
     return;
   }
-  pendingConfirm.value = null;
+  confirmingResign.value = false;
   clearLocalNotice();
 }
 
 function onPass(): void {
   const outcome = ai.pass();
   if (!outcome.ok) {
+    if (outcome.reason === 'no-game') {
+      setLocalNotice('请先新建或打开一盘棋。', true);
+      return;
+    }
+    if (outcome.reason === 'conflict') {
+      setLocalNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', true);
+      return;
+    }
+    if (outcome.reason === 'save-blocked') {
+      setLocalNotice('当前保存未完成，暂不可停一手。', true);
+      return;
+    }
     if (outcome.reason === 'locked') {
       setLocalNotice('当前轮到 KataGo，暂不可停一手。', true);
       return;
@@ -299,13 +465,13 @@ function onPass(): void {
       return;
     }
     if (outcome.reason === 'resigned') {
-      setLocalNotice('本局已认输结束，请重新开局。', true);
+      setLocalNotice('本局已认输结束。', true);
       return;
     }
     setLocalNotice(failureMessage(outcome.reason), true);
     return;
   }
-  pendingConfirm.value = null;
+  confirmingResign.value = false;
   if (ai.phase.value === 'finished') {
     setLocalNotice('双方已连续停着，进入数子阶段：请在棋盘上点击死子并在右侧确认计分。', false);
     return;
@@ -315,13 +481,13 @@ function onPass(): void {
 
 function onUndo(): void {
   if (!ai.canUndo.value) {
-    if (ai.playerColor.value === 'white' && ai.actionCount.value <= 1) {
+    if (hasActiveGame.value && ai.playerColor.value === 'white' && ai.actionCount.value <= 1) {
       setLocalNotice('AI 执黑先手第 1 手之前尚无你的落子，无法悔棋。', false);
     }
     return;
   }
   ai.undo();
-  pendingConfirm.value = null;
+  confirmingResign.value = false;
   clearLocalNotice();
 }
 
@@ -360,71 +526,154 @@ function requestResign(): void {
   if (!ai.canResign.value) {
     return;
   }
-  pendingConfirm.value = { kind: 'resign' };
-  void nextTick(() => confirmPrimaryRef.value?.focus());
+  confirmingResign.value = true;
+  void nextTick(() => confirmResignRef.value?.focus());
 }
 
-function requestRestart(
-  nextColor: Color = ai.playerColor.value,
-  nextLevel: AiLevel = ai.level.value,
-): void {
-  const effectiveLevel =
-    isEngineReady.value && !isAiLevelAvailable(nextLevel, ai.humanReady.value)
-      ? 'challenge'
-      : nextLevel;
+function cancelResign(): void {
+  confirmingResign.value = false;
+}
 
-  // 尚未开局（空盘、进行中且未在思考）时直接切换执色或棋力，不必弹二次确认。
-  if (!ai.hasStartedGame.value) {
-    ai.restart({ playerColor: nextColor, level: effectiveLevel });
-    pendingConfirm.value = null;
+function confirmResign(): void {
+  confirmingResign.value = false;
+  if (ai.resign()) {
     clearLocalNotice();
-    return;
   }
-  pendingConfirm.value = { kind: 'restart', nextColor, nextLevel: effectiveLevel };
-  void nextTick(() => confirmPrimaryRef.value?.focus());
 }
 
-function onSelectPlayerColor(color: Color): void {
-  if (color === ai.playerColor.value) {
-    return;
-  }
-  requestRestart(color, ai.level.value);
-}
-
-function onSelectLevel(nextLevel: AiLevel): void {
+function onSelectNewGameLevel(nextLevel: AiLevel): void {
   if (isLevelOptionDisabled(nextLevel)) {
     return;
   }
-  if (nextLevel === ai.level.value) {
-    return;
-  }
-  // 尚未开局时直接更新准备态棋力，不中断；已开局时经二次确认再开启新局，避免误触清空棋局。
-  if (!ai.hasStartedGame.value) {
-    ai.setLevel(nextLevel);
-    pendingConfirm.value = null;
-    clearLocalNotice();
-    return;
-  }
-  requestRestart(ai.playerColor.value, nextLevel);
+  newGameLevel.value = nextLevel;
+  newGameLevelExplicit = true;
 }
 
-function cancelConfirm(): void {
-  pendingConfirm.value = null;
-}
-
-function applyConfirm(): void {
-  const current = pendingConfirm.value;
-  pendingConfirm.value = null;
-  if (current === null) {
+async function onCreateNewGame(): Promise<void> {
+  if (!canCreateNewGame.value) {
     return;
   }
-  if (current.kind === 'resign') {
-    ai.resign();
-    clearLocalNotice();
-    return;
-  }
-  ai.restart({ playerColor: current.nextColor, level: current.nextLevel });
+  confirmingResign.value = false;
+  editingActiveTitle.value = false;
   clearLocalNotice();
+  const created = await ai.createNewGame({
+    playerColor: newGameColor.value,
+    level: newGameLevel.value,
+  });
+  if (created !== null) {
+    setLocalNotice(`已新建棋局「${created.title}」，原有棋局不受影响。`, false);
+    void nextTick(() => boardRef.value?.focusBoard());
+  }
+}
+
+async function onOpenGame(id: string): Promise<void> {
+  if (id === ai.activeGameId.value) {
+    return;
+  }
+  confirmingResign.value = false;
+  editingActiveTitle.value = false;
+  clearLocalNotice();
+  loadingGameId.value = id;
+  try {
+    const opened = await ai.openGame(id);
+    if (opened !== null) {
+      void nextTick(() => boardRef.value?.focusBoard());
+    }
+  } finally {
+    if (loadingGameId.value === id) {
+      loadingGameId.value = null;
+    }
+  }
+}
+
+async function onContinueRecent(): Promise<void> {
+  const target = recentActiveGame.value;
+  if (target === null) {
+    return;
+  }
+  await onOpenGame(target.id);
+}
+
+async function onReloadGame(): Promise<void> {
+  confirmingResign.value = false;
+  editingActiveTitle.value = false;
+  clearLocalNotice();
+  const reloaded = await ai.reloadGame();
+  if (reloaded !== null) {
+    setLocalNotice(`已重新载入最新进度（rev ${reloaded.revision}）。`, false);
+  }
+}
+
+async function onRetrySave(): Promise<void> {
+  clearLocalNotice();
+  const ok = await ai.retrySave();
+  if (ok) {
+    setLocalNotice('棋局进度已重新保存成功。', false);
+  }
+}
+
+function startActiveTitleEdit(): void {
+  if (!hasActiveGame.value || ai.isConflict.value || ai.isSaving.value) {
+    return;
+  }
+  editingActiveTitle.value = true;
+  activeTitleDraft.value = ai.gameTitle.value;
+  void nextTick(() => {
+    activeTitleInputRef.value?.focus();
+    activeTitleInputRef.value?.select();
+  });
+}
+
+function cancelActiveTitleEdit(): void {
+  editingActiveTitle.value = false;
+  activeTitleDraft.value = '';
+}
+
+async function submitActiveTitleEdit(): Promise<void> {
+  const trimmed = activeTitleDraft.value.trim();
+  editingActiveTitle.value = false;
+  if (trimmed === '' || trimmed === ai.gameTitle.value) {
+    return;
+  }
+  const updated = await ai.renameActiveGame(trimmed);
+  if (updated !== null) {
+    setLocalNotice(`已重命名为「${updated.title}」。`, false);
+  }
+}
+
+async function onToggleActiveArchive(): Promise<void> {
+  const nextArchived = !ai.gameArchived.value;
+  const updated = await ai.setActiveArchived(nextArchived);
+  if (updated !== null) {
+    setLocalNotice(nextArchived ? '已归档当前棋局（随时可恢复）。' : '已从归档恢复当前棋局。', false);
+    void library.refresh();
+  }
+}
+
+async function onLibraryRename(record: GameRecord, nextTitle: string): Promise<void> {
+  const updated = await library.renameGame(record, nextTitle);
+  if (updated !== null) {
+    ai.syncExternalRecord(updated);
+  }
+}
+
+async function onLibraryToggleArchive(record: GameRecord, archived: boolean): Promise<void> {
+  const updated = await library.setArchived(record, archived);
+  if (updated !== null) {
+    ai.syncExternalRecord(updated);
+  }
+}
+
+function onLibraryFilterChange(next: GameFilter): void {
+  void library.setFilter(next);
+}
+
+function onLibraryPageChange(nextPage: number): void {
+  void library.goToPage(nextPage);
+}
+
+function onLibraryRefresh(): void {
+  void library.refresh();
 }
 
 function onRetryMove(): void {
@@ -439,8 +688,21 @@ function onRetryHealth(): void {
 
 function onExit(): void {
   ai.cancelPending();
+  library.cancelPending();
   emit('exit');
 }
+
+watch(
+  () => [ai.engineStatus.value, ai.humanReady.value] as const,
+  ([engineStatus, humanReady]) => {
+    if (engineStatus !== 'ready') {
+      return;
+    }
+    if (!newGameLevelExplicit || !isAiLevelAvailable(newGameLevel.value, humanReady)) {
+      newGameLevel.value = defaultAiLevel(humanReady);
+    }
+  },
+);
 
 watch(
   () => ai.phase.value,
@@ -454,7 +716,7 @@ watch(
 
 <template>
   <div class="ai-shell">
-    <!-- 独立人机顶栏：返回原工作区 + 边界说明 -->
+    <!-- 独立人机顶栏：返回原工作区 + 本机多局存档状态 -->
     <header class="ai-topbar">
       <div class="ai-topbar__left">
         <button type="button" class="back-btn" @click="onExit">
@@ -477,14 +739,14 @@ watch(
         </div>
       </div>
 
-      <span class="ai-disclaimer-pill">
-        <span class="ai-disclaimer-pill__dot" aria-hidden="true"></span>
-        无胜率曲线 · 两停后手动标死数子 · 刷新不保存
+      <span class="save-pill" :class="`save-pill--${saveBadge.tone}`" role="status">
+        <span class="save-pill__dot" aria-hidden="true"></span>
+        {{ saveBadge.text }}
       </span>
     </header>
 
     <main class="ai-workspace">
-      <!-- 左侧棋盘主舞台：人机快捷操控条 + 实时状态条 + GoBoard -->
+      <!-- 左侧棋盘主舞台：快捷操控条 + 冲突/保存失败提示 + GoBoard -->
       <section id="board-region" class="ai-stage" aria-labelledby="ai-board-heading">
         <h2 id="ai-board-heading" class="visually-hidden">人机对局棋盘区域</h2>
 
@@ -497,13 +759,13 @@ watch(
                 aria-hidden="true"
               ></span>
               <span
-                v-else-if="ai.phase.value === 'playing' && ai.engineStatus.value === 'ready'"
+                v-else-if="hasActiveGame && ai.phase.value === 'playing' && ai.engineStatus.value === 'ready'"
                 class="stone-dot"
                 :class="`stone-dot--${ai.nextColor.value}`"
                 aria-hidden="true"
               ></span>
               <span class="turn-pill__label">{{ statusBanner.title }}</span>
-              <span class="turn-pill__count">{{ ai.actionCount.value }}手</span>
+              <span v-if="hasActiveGame" class="turn-pill__count">{{ ai.actionCount.value }}手</span>
             </div>
 
             <button
@@ -527,7 +789,25 @@ watch(
             </button>
 
             <button
-              v-if="ai.canRetryMove.value"
+              v-if="ai.isConflict.value"
+              type="button"
+              class="dock-btn dock-btn--accent"
+              @click="onReloadGame"
+            >
+              重新载入
+            </button>
+
+            <button
+              v-else-if="ai.canRetrySave.value"
+              type="button"
+              class="dock-btn dock-btn--accent"
+              @click="onRetrySave"
+            >
+              重试保存
+            </button>
+
+            <button
+              v-else-if="ai.canRetryMove.value"
               type="button"
               class="dock-btn dock-btn--accent"
               @click="onRetryMove"
@@ -569,6 +849,34 @@ watch(
               @click="showNumbers = !showNumbers"
             >
               手数
+            </button>
+          </div>
+        </div>
+
+        <!-- 存档冲突 / 保存失败显式告警条 -->
+        <div
+          v-if="ai.saveError.value"
+          class="save-alert"
+          :class="{ 'save-alert--conflict': ai.isConflict.value }"
+          role="alert"
+        >
+          <p class="save-alert__text">{{ ai.saveError.value.message }}</p>
+          <div class="save-alert__actions">
+            <button
+              v-if="ai.canRetrySave.value"
+              type="button"
+              class="dock-btn dock-btn--accent"
+              @click="onRetrySave"
+            >
+              重试保存
+            </button>
+            <button
+              v-if="ai.canReloadGame.value"
+              type="button"
+              class="dock-btn"
+              @click="onReloadGame"
+            >
+              重新载入
             </button>
           </div>
         </div>
@@ -617,16 +925,63 @@ watch(
         </div>
       </section>
 
-      <!-- 右侧控制栏：对局状态与设置 -> 数子面板 -> 势力示意 -->
-      <aside class="ai-inspector" aria-label="人机对局控制与局面信息">
-        <!-- 1. 对局状态与操作 -->
+      <!-- 右侧控制栏：当前对局 -> 快捷续下/新开一局 -> 我的棋局 -> 数子 -> 势力示意 -->
+      <aside class="ai-inspector" aria-label="人机对局控制与棋局库">
+        <!-- 1. 当前对局状态与操作 -->
         <section class="card" aria-labelledby="ai-status-heading">
           <div class="card__head">
-            <h2 id="ai-status-heading" class="card__title">对局状态</h2>
-            <span class="card__badge">
+            <h2 id="ai-status-heading" class="card__title">
+              {{ hasActiveGame ? '当前棋局' : '开始或继续对局' }}
+            </h2>
+            <span v-if="hasActiveGame" class="card__badge">
               {{ currentLevelOption.label }} · 你执{{ playerSideLabel }}
             </span>
           </div>
+
+          <template v-if="hasActiveGame">
+            <div class="active-title-bar">
+              <form
+                v-if="editingActiveTitle"
+                class="active-title-bar__form"
+                @submit.prevent="submitActiveTitleEdit"
+              >
+                <input
+                  ref="activeTitleInputRef"
+                  v-model="activeTitleDraft"
+                  type="text"
+                  class="active-title-bar__input"
+                  maxlength="60"
+                  aria-label="修改当前棋局名称"
+                  @keydown.esc.stop="cancelActiveTitleEdit"
+                />
+                <button type="submit" class="mini-btn mini-btn--accent">保存</button>
+                <button type="button" class="mini-btn" @click="cancelActiveTitleEdit">取消</button>
+              </form>
+              <template v-else>
+                <strong class="active-title-bar__name" :title="ai.gameTitle.value">
+                  {{ ai.gameTitle.value }}
+                </strong>
+                <div class="active-title-bar__ops">
+                  <button
+                    type="button"
+                    class="mini-btn"
+                    :disabled="ai.isConflict.value || ai.isSaving.value"
+                    @click="startActiveTitleEdit"
+                  >
+                    改名
+                  </button>
+                  <button
+                    type="button"
+                    class="mini-btn"
+                    :disabled="ai.isConflict.value || ai.isSaving.value"
+                    @click="onToggleActiveArchive"
+                  >
+                    {{ ai.gameArchived.value ? '恢复' : '归档' }}
+                  </button>
+                </div>
+              </template>
+            </div>
+          </template>
 
           <div
             class="status-box"
@@ -643,7 +998,31 @@ watch(
               <strong class="status-box__title">{{ statusBanner.title }}</strong>
             </div>
             <p class="status-box__detail">{{ statusBanner.detail }}</p>
-            <div v-if="ai.canRetryMove.value || ai.canRetryHealth.value" class="status-box__actions">
+            <div
+              v-if="
+                ai.isConflict.value ||
+                ai.canRetrySave.value ||
+                ai.canRetryMove.value ||
+                ai.canRetryHealth.value
+              "
+              class="status-box__actions"
+            >
+              <button
+                v-if="ai.canRetrySave.value"
+                type="button"
+                class="btn btn--accent"
+                @click="onRetrySave"
+              >
+                重试保存
+              </button>
+              <button
+                v-if="ai.canReloadGame.value && (ai.isConflict.value || ai.saveStatus.value === 'error')"
+                type="button"
+                class="btn"
+                @click="onReloadGame"
+              >
+                重新载入
+              </button>
               <button
                 v-if="ai.canRetryMove.value"
                 type="button"
@@ -663,18 +1042,117 @@ watch(
             </div>
           </div>
 
-          <!-- 执色与档位设置 -->
+          <!-- 未打开棋局且存在最近未完局时，提供一键「继续上局」 -->
+          <button
+            v-if="canContinueRecent && recentActiveGame"
+            type="button"
+            class="continue-cta"
+            @click="onContinueRecent"
+          >
+            <span class="continue-cta__label">继续上局 · {{ recentActiveGame.title }}</span>
+            <span class="continue-cta__meta">
+              {{ gamePlayerSideLabel(recentActiveGame) }} · {{ gameLevelLabel(recentActiveGame) }} ·
+              {{ gameMoveCountLabel(recentActiveGame) }} · {{ gameStatusLabel(recentActiveGame) }} ·
+              {{ formatGameTime(recentActiveGame.updatedAt) }}
+            </span>
+          </button>
+
+          <!-- 当前局操作与读数（仅打开棋局时展示） -->
+          <template v-if="hasActiveGame">
+            <div class="action-grid">
+              <button
+                type="button"
+                class="btn btn--pass"
+                :disabled="!ai.canPass.value"
+                @click="onPass"
+              >
+                停一手
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!ai.canUndo.value"
+                @click="onUndo"
+              >
+                悔棋
+              </button>
+              <button
+                type="button"
+                class="btn btn--danger"
+                :disabled="!ai.canResign.value"
+                @click="requestResign"
+              >
+                认输
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!ai.canReloadGame.value"
+                @click="onReloadGame"
+              >
+                重新载入
+              </button>
+            </div>
+
+            <div v-if="confirmingResign" class="confirm">
+              <p class="confirm__text" role="alert">
+                确认中盘认输？本局将标记为已结束并保留在棋局库中，无法悔棋恢复。
+              </p>
+              <div class="confirm__actions">
+                <button
+                  ref="confirmResignRef"
+                  type="button"
+                  class="btn btn--danger-solid"
+                  @click="confirmResign"
+                >
+                  确认认输
+                </button>
+                <button type="button" class="btn" @click="cancelResign">取消</button>
+              </div>
+            </div>
+
+            <dl class="metrics">
+              <div class="metrics__item">
+                <dt class="metrics__label">最近一步</dt>
+                <dd class="metrics__value">{{ recentActionText }}</dd>
+              </div>
+              <div class="metrics__item">
+                <dt class="metrics__label">提子 黑/白</dt>
+                <dd class="metrics__value">
+                  {{ ai.captures.value.black }} / {{ ai.captures.value.white }}
+                </dd>
+              </div>
+              <div class="metrics__item">
+                <dt class="metrics__label">连续停着</dt>
+                <dd
+                  class="metrics__value"
+                  :class="{ 'metrics__value--warn': ai.consecutivePasses.value > 0 }"
+                >
+                  {{ ai.consecutivePasses.value }} / 2
+                </dd>
+              </div>
+            </dl>
+          </template>
+        </section>
+
+        <!-- 2. 新开一局（独立记录，绝不覆盖旧局） -->
+        <section class="card" aria-labelledby="ai-new-game-heading">
+          <div class="card__head">
+            <h2 id="ai-new-game-heading" class="card__title">新开一局</h2>
+            <span class="card__sub-note">独立存档 · 不覆盖旧局</span>
+          </div>
+
           <div class="field">
-            <span id="ai-color-label" class="field__label">执子选择（切换将开启新局）</span>
+            <span id="ai-color-label" class="field__label">执子选择</span>
             <div class="seg seg--full" role="group" aria-labelledby="ai-color-label">
               <button
                 v-for="option in COLOR_OPTIONS"
                 :key="option.value"
                 type="button"
                 class="seg__btn"
-                :class="{ 'seg__btn--active': ai.playerColor.value === option.value }"
-                :aria-pressed="ai.playerColor.value === option.value"
-                @click="onSelectPlayerColor(option.value)"
+                :class="{ 'seg__btn--active': newGameColor === option.value }"
+                :aria-pressed="newGameColor === option.value"
+                @click="newGameColor = option.value"
               >
                 <span
                   class="stone-dot"
@@ -687,134 +1165,72 @@ watch(
           </div>
 
           <div class="field">
-            <div class="field__head">
-              <span id="ai-level-label" class="field__label">棋力档位</span>
-              <span class="field__meta">
-                {{ ai.hasStartedGame.value ? '切换将开启新局' : '开局前可选' }}
-              </span>
-            </div>
+            <span id="ai-level-label" class="field__label">棋力档位</span>
             <div class="level-grid" role="group" aria-labelledby="ai-level-label">
               <button
                 v-for="option in AI_LEVEL_OPTIONS"
                 :key="option.value"
                 type="button"
                 class="level-btn"
-                :class="{ 'level-btn--active': ai.level.value === option.value }"
-                :aria-pressed="ai.level.value === option.value"
+                :class="{ 'level-btn--active': newGameLevel === option.value }"
+                :aria-pressed="newGameLevel === option.value"
                 :disabled="isLevelOptionDisabled(option.value)"
                 :title="
                   isLevelOptionDisabled(option.value)
                     ? `${option.label}（当前不可用：未就绪拟人模型）`
                     : `${option.label}：${option.description}`
                 "
-                @click="onSelectLevel(option.value)"
+                @click="onSelectNewGameLevel(option.value)"
               >
                 <span class="level-btn__name">{{ option.label }}</span>
-                <span
-                  v-if="isLevelOptionDisabled(option.value)"
-                  class="level-btn__state"
-                >
+                <span v-if="isLevelOptionDisabled(option.value)" class="level-btn__state">
                   不可用
                 </span>
               </button>
             </div>
-            <p class="field__desc">{{ currentLevelOption.description }}</p>
+            <p class="field__desc">{{ newGameLevelOption.description }}</p>
             <p v-if="showHumanUnavailableHint" class="field__hint" role="status">
               拟人模型未就绪，当前仅「挑战」可用；入门、练习、进阶暂不可用。
             </p>
           </div>
 
-          <!-- 对局核心操作 -->
-          <div class="action-grid">
-            <button
-              type="button"
-              class="btn btn--pass"
-              :disabled="!ai.canPass.value"
-              @click="onPass"
-            >
-              停一手
-            </button>
-            <button
-              type="button"
-              class="btn"
-              :disabled="!ai.canUndo.value"
-              @click="onUndo"
-            >
-              悔棋
-            </button>
-            <button
-              type="button"
-              class="btn btn--danger"
-              :disabled="!ai.canResign.value"
-              @click="requestResign"
-            >
-              认输
-            </button>
-            <button
-              type="button"
-              class="btn"
-              :disabled="!ai.canRestart.value"
-              @click="requestRestart()"
-            >
-              重新开局
-            </button>
-          </div>
-
-          <!-- 二次确认区 -->
-          <div v-if="pendingConfirm" class="confirm">
-            <p class="confirm__text" role="alert">
-              <template v-if="pendingConfirm.kind === 'resign'">
-                确认中盘认输？本局将立即结束，无法悔棋恢复。
-              </template>
-              <template v-else-if="pendingConfirm.nextColor !== ai.playerColor.value">
-                切换为「{{ pendingConfirm.nextColor === 'black' ? '我执黑先' : '我执白后' }}」并重新开局？当前进度将被清空。
-              </template>
-              <template v-else-if="pendingConfirm.nextLevel !== ai.level.value">
-                切换为「{{ getAiLevelOption(pendingConfirm.nextLevel).label }}」档位并重新开局？当前进度将被清空。
-              </template>
-              <template v-else>
-                重新开始一盘新对局？当前 {{ ai.actionCount.value }} 手进度将被清空。
-              </template>
-            </p>
-            <div class="confirm__actions">
-              <button
-                ref="confirmPrimaryRef"
-                type="button"
-                class="btn btn--danger-solid"
-                @click="applyConfirm"
-              >
-                {{ pendingConfirm.kind === 'resign' ? '确认认输' : '确认重开' }}
-              </button>
-              <button type="button" class="btn" @click="cancelConfirm">取消</button>
-            </div>
-          </div>
-
-          <dl class="metrics">
-            <div class="metrics__item">
-              <dt class="metrics__label">最近一步</dt>
-              <dd class="metrics__value">{{ recentActionText }}</dd>
-            </div>
-            <div class="metrics__item">
-              <dt class="metrics__label">提子 黑/白</dt>
-              <dd class="metrics__value">
-                {{ ai.captures.value.black }} / {{ ai.captures.value.white }}
-              </dd>
-            </div>
-            <div class="metrics__item">
-              <dt class="metrics__label">连续停着</dt>
-              <dd
-                class="metrics__value"
-                :class="{ 'metrics__value--warn': ai.consecutivePasses.value > 0 }"
-              >
-                {{ ai.consecutivePasses.value }} / 2
-              </dd>
-            </div>
-          </dl>
+          <button
+            type="button"
+            class="btn btn--accent"
+            :disabled="!canCreateNewGame"
+            @click="onCreateNewGame"
+          >
+            {{ ai.isCreatingGame.value ? '正在创建新局…' : '新开一局' }}
+          </button>
         </section>
 
-        <!-- 2. 中国数子面板（复用原组件；认输后不展示） -->
+        <!-- 3. 我的棋局列表（筛选、分页、继续/查看、改名、归档/恢复） -->
+        <section class="card">
+          <GameLibraryPanel
+            :filter="library.filter.value"
+            :games="library.games.value"
+            :total="library.total.value"
+            :page="library.page.value"
+            :page-count="library.pageCount.value"
+            :can-prev-page="library.canPrevPage.value"
+            :can-next-page="library.canNextPage.value"
+            :status="library.status.value"
+            :error="library.error.value"
+            :active-game-id="ai.activeGameId.value"
+            :mutating-game-id="library.mutatingGameId.value"
+            :loading-game-id="loadingGameId"
+            @change-filter="onLibraryFilterChange"
+            @change-page="onLibraryPageChange"
+            @refresh="onLibraryRefresh"
+            @open="onOpenGame"
+            @rename="onLibraryRename"
+            @toggle-archive="onLibraryToggleArchive"
+          />
+        </section>
+
+        <!-- 4. 中国数子面板（已打开棋局且非认输时展示） -->
         <section
-          v-if="ai.phase.value !== 'resigned'"
+          v-if="hasActiveGame && ai.phase.value !== 'resigned'"
           class="card"
           aria-labelledby="ai-score-heading"
         >
@@ -830,7 +1246,7 @@ watch(
           />
         </section>
 
-        <!-- 3. 势力示意面板（与 AI 无关的本地几何示意） -->
+        <!-- 5. 势力示意面板（与 AI 无关的本地几何示意） -->
         <section class="card" aria-labelledby="ai-balance-heading">
           <h2 id="ai-balance-heading" class="visually-hidden">双方势力示意</h2>
           <ForceBalancePanel
@@ -841,7 +1257,7 @@ watch(
         </section>
 
         <p class="ai-footnote">
-          本地同源 KataGo 应手 · 势力层仅为几何示意 · 刷新页面不保留当前棋局
+          本地同源 SQLite 多局存档 · 仅恢复当前打开的对局 · 势力层仅为几何示意
         </p>
       </aside>
     </main>
@@ -928,30 +1344,50 @@ watch(
   font-weight: 550;
 }
 
-.ai-disclaimer-pill {
+.save-pill {
   display: inline-flex;
   gap: 6px;
   align-items: center;
   padding: 5px 10px;
-  border: 1px solid var(--color-accent-border);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-pill);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
+  background: var(--color-surface-inset);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.ai-disclaimer-pill__dot {
+.save-pill--ok {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+}
+
+.save-pill--busy {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.save-pill--error {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
+}
+
+.save-pill__dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: currentColor;
   flex: none;
 }
 
 .ai-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 368px;
+  grid-template-columns: minmax(0, 1fr) 376px;
   gap: 18px;
   align-items: start;
   flex: 1 1 0;
@@ -1125,6 +1561,39 @@ watch(
   color: var(--color-accent-text);
 }
 
+.save-alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border: 1px solid var(--color-danger-border);
+  border-left: 3.5px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.save-alert--conflict {
+  border-color: var(--color-accent-border);
+  border-left-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.save-alert__text {
+  flex: 1 1 220px;
+  line-height: 1.45;
+}
+
+.save-alert__actions {
+  display: flex;
+  gap: 6px;
+}
+
 .ai-notice {
   display: flex;
   gap: 10px;
@@ -1191,6 +1660,12 @@ watch(
   letter-spacing: 0.03em;
 }
 
+.card__sub-note {
+  color: var(--color-text-faint);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .card__badge {
   padding: 2px 8px;
   border: 1px solid var(--color-border);
@@ -1199,6 +1674,116 @@ watch(
   color: var(--color-text-secondary);
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.active-title-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+}
+
+.active-title-bar__name {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-title-bar__ops {
+  display: flex;
+  flex: none;
+  gap: 5px;
+}
+
+.active-title-bar__form {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  align-items: center;
+}
+
+.active-title-bar__input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-stage);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.mini-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mini-btn:hover:not(:disabled) {
+  border-color: var(--color-accent-border);
+  color: var(--color-text);
+}
+
+.mini-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mini-btn--accent {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: 650;
+}
+
+.continue-cta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.continue-cta:hover {
+  border-color: var(--color-accent);
+  background: rgb(224 166 75 / 22%);
+}
+
+.continue-cta__label {
+  color: var(--color-accent-strong);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.continue-cta__meta {
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 .status-box {
@@ -1258,6 +1843,7 @@ watch(
 
 .status-box__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 2px;
 }
@@ -1268,23 +1854,10 @@ watch(
   gap: 6px;
 }
 
-.field__head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
 .field__label {
   color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
-}
-
-.field__meta {
-  color: var(--color-text-faint);
-  font-size: 11px;
-  font-weight: 500;
 }
 
 .field__desc {
@@ -1595,10 +2168,6 @@ watch(
     min-height: 44px;
     padding: 8px 12px;
   }
-
-  .ai-disclaimer-pill {
-    display: none;
-  }
 }
 
 @media (max-width: 560px) {
@@ -1627,7 +2196,7 @@ watch(
 
 @media (min-width: 961px) and (min-height: 620px) {
   .ai-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(344px, 392px);
+    grid-template-columns: minmax(0, 1fr) minmax(356px, 404px);
     grid-template-rows: minmax(0, 1fr);
     align-items: stretch;
   }

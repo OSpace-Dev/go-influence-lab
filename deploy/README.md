@@ -41,6 +41,81 @@ Dockerfile 的两个基础镜像默认钉 registry 摘要。当 Docker Hub 或�
 
 Compose 健康检查在容器内用 Node 内置 `http` 并显式带 `Host: 127.0.0.1:PUBLIC_PORT`（不用 `fetch`，避免自定义 `Host` 被改写），所以门槛依赖容器 `healthy`；脚本另外从宿主侧 `curl` 复核 `ready:true` 与真实应手。
 
+## 棋局库备份、恢复与迁移
+
+- 默认卷为 `go-influence-katago_games`，挂在 `/data`；单实例使用，勿把卷同时给另一服务实例或放在网络文件系统上。镜像中的 `/data` 归容器 UID/GID `1000:1000`（权限 `0700`）；新空卷由 Docker 从镜像目录初始化。rootless 模式沿用 Docker 的 UID 映射和卷权限，不要把卷换成宿主目录后直接 `chown 1000`，也不要用 `chmod 777` 或 root 跑服务。旧卷/恢复卷需在同一 Docker context 用容器身份验证可写；如权限不符，保留旧卷并恢复到新卷。
+- 更新前做一致性备份并至少演练一次恢复。SQLite 使用 WAL；**不要直接复制正在使用的 `go.sqlite`**（最近提交可能仍在 `-wal` 中）。卷和备份都不进 Git、构建上下文或源码同步目标；用普通 `docker compose down` 保留卷，禁止 `down -v` 或清理该卷。
+- 启动时在事务中按 `PRAGMA user_version` 迁移；首版为 1（19 路、简单劫、中国数子、白贴 7.5）。不认识的版本或不可写的卷使存档 API 返回 `503 GAMES_UNAVAILABLE`，不影响静态或引擎。镜像回滚不倒退库结构；无存档功能的旧镜像会忽略该卷。若将来发生不兼容迁移，回旧镜像时用迁移前备份恢复到新卷，保留现卷，勿把新旧主文件和 WAL 混起来。
+- 现有脚本健康门槛仅验证引擎和回环发布，不自动备份、校验或回滚存档。更新完另执行 `curl -fsS 'http://127.0.0.1:18765/api/games?filter=active&limit=1&offset=0'`（自定义端口按实际替换）。再从浏览器两盘交替续下并刷新，返回同一 ID 和修订；维护窗内确认容器重建后仍可恢复。健康或存档检查失败时分别排查模型和卷，不要删卷来重试。
+
+### 一致性备份（服务可在线）
+
+在当前部署根、同一个 Docker context 中执行。脚本借用当前镜像运行 SQLite 在线备份 API，不需要 GPU、模型或改变服务状态；首次升级若旧镜像还没有挂 `/data`，没有库要备份。
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  cid=$(docker compose ps -q katago)
+  image=$(docker inspect --format '{{.Image}}' "$cid")
+  volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$cid")
+  test -n "$volume"
+  mkdir -p "$HOME/go-game-backups"
+  dest="$HOME/go-game-backups/go-$(date -u +%Y%m%dT%H%M%SZ).sqlite"
+  tmp=$(mktemp "$dest.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  docker run --rm --pull never --entrypoint node \
+    --mount "type=volume,source=$volume,target=/data" "$image" --input-type=module -e '
+      import { backup, DatabaseSync } from "node:sqlite";
+      import { createReadStream } from "node:fs";
+      import { pipeline } from "node:stream/promises";
+      const source = new DatabaseSync("/data/go.sqlite", { readOnly: true });
+      try { await backup(source, "/tmp/go-backup.sqlite"); } finally { source.close(); }
+      const copy = new DatabaseSync("/tmp/go-backup.sqlite", { readOnly: true });
+      try {
+        if (copy.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("Invalid backup");
+      } finally { copy.close(); }
+      await pipeline(createReadStream("/tmp/go-backup.sqlite"), process.stdout);
+    ' >"$tmp"
+  mv -- "$tmp" "$dest"
+  printf 'Backup: %s\n' "$dest"
+)
+```
+
+### 恢复到新卷（保留原卷）
+
+先选确认支持备份数据库版本的本地镜像；下面是数据库版本 1 的命令。把两处示例值改成实际镜像标签和备份文件；不要使用未知来源数据库。此步骤只准备新卷，不切换运行服务。
+
+```bash
+(
+  set -euo pipefail
+  image='go-influence-katago:填入支持存档的版本标签'
+  backup_file="$HOME/go-game-backups/填入实际备份文件.sqlite"
+  test -s "$backup_file"
+  volume="go-influence-katago_games_restore_$(date -u +%Y%m%dT%H%M%SZ)"
+  ! docker volume inspect "$volume" >/dev/null 2>&1 || exit 1
+  docker volume create --label com.docker.compose.project=go-influence-katago \
+    --label com.docker.compose.volume=games "$volume"
+  docker run --rm --pull never -i --entrypoint node \
+    --mount "type=volume,source=$volume,target=/data" "$image" --input-type=module -e '
+      import { DatabaseSync } from "node:sqlite";
+      import { createWriteStream } from "node:fs";
+      import { pipeline } from "node:stream/promises";
+      const path = "/data/go.sqlite";
+      await pipeline(process.stdin, createWriteStream(path, { flags: "wx", mode: 0o600 }));
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok" ||
+            db.prepare("PRAGMA user_version").get()?.user_version !== 1) throw new Error("Invalid or incompatible backup");
+        console.log(db.prepare("SELECT count(*) AS games FROM games").get());
+      } finally { db.close(); }
+    ' <"$backup_file"
+  printf 'Validated restore volume: %s\n' "$volume"
+)
+```
+
+仅在维护窗内，将已验证的新卷名写入部署根 `.env` 的 `KATAGO_GAMES_VOLUME`，按正常流程更新/重建容器，然后复核存档列表和实际续下。若启用 Human SL，手动调用 Compose 仍需带相应 overlay。部署脚本会恢复历史 `.env` 做镜像回滚，所以回滚后请用 `docker inspect` 确认实际 `/data` 卷名；不要假定镜像回滚同时恢复了数据。若上面任一校验失败，不要切换卷。
+
 ## 可选 Human SL 挂载
 
 在部署根 `.env` 配置 `KATAGO_HUMAN_MODEL_PATH`（WSL 宿主绝对文件路径）和 `KATAGO_HUMAN_MODEL_SHA256`（可信 64 位十六进制摘要）。脚本每次调用 Compose 时按 `.env` 的路径自动叠加 `compose.human.yaml`，恢复 `.env` 后也会重新选择。文件只读挂载，摘要由服务启动时校验；基础版 `.env` 不需要新增配置。手动验收见 [根 README](../README.md#可选启用拟人棋力human-sl)。

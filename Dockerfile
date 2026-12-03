@@ -53,6 +53,7 @@ ENV NODE_ENV=production \
     LISTEN_HOST=0.0.0.0 \
     PORT=8080 \
     PUBLIC_PORT=18765 \
+    GAME_DB_PATH=/data/go.sqlite \
     HOME=/tmp \
     LD_LIBRARY_PATH=/opt/katago/lib:/opt/cudnn/lib:/usr/local/cuda/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 libssl3 \
@@ -66,8 +67,14 @@ COPY --from=build /app/server-dist ./server-dist
 COPY --from=build /app/server/analysis.cfg ./server/analysis.cfg
 COPY --from=artifacts /opt/katago /opt/katago
 COPY --from=artifacts /opt/cudnn /opt/cudnn
+# New named volumes inherit the non-root ownership from the image. Also
+# usable without a mount on a writable root filesystem (not persistent).
+RUN install -d -m 0700 -o 1000 -g 1000 /data
 USER 1000:1000
-# No GPU requested during build. Verify the inner executable can link/start.
-RUN node --version && /opt/katago/katago version
+# No GPU requested during build. Verify SQLite access and KataGo linking.
+RUN node --version \
+    && node -e "const db = new (require('node:sqlite').DatabaseSync)('/data/build-check.sqlite'); db.close();" \
+    && rm /data/build-check.sqlite \
+    && /opt/katago/katago version
 EXPOSE 8080
 ENTRYPOINT ["node", "/app/server-dist/main.mjs"]

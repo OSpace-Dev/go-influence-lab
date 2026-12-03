@@ -19,6 +19,7 @@ const engine: AnalysisEngine = new AnalysisEngine({
   log: (event, detail) => app.log.info({ engine: detail }, event),
 });
 const app = createApp({ engine, logger: true, publicPort: port('PUBLIC_PORT', listenPort),
+  ...(process.env.GAME_DB_PATH ? { gameDbPath: process.env.GAME_DB_PATH } : {}),
   staticRoot: fileURLToPath(new URL('../dist', import.meta.url)) });
 
 try {

@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import { POINT_COUNT } from '../src/domain/board';
 import type { AnalysisEngine } from './engine';
 import { ServiceError } from './errors';
+import { registerGameRoutes, requireJson } from './game-routes';
 import { LEVELS, MAX_MOVES, object, replay, type Level, type Move } from './protocol';
 
 const prefix = '/api/katago';
@@ -11,6 +12,7 @@ type MoveBody = { moves: Move[]; level: Level };
 type AppOptions = {
   engine: Pick<AnalysisEngine, 'ready' | 'humanReady' | 'move' | 'stop'>;
   staticRoot?: string;
+  gameDbPath?: string;
   publicPort: number;
   logger?: boolean;
 };
@@ -26,7 +28,7 @@ const moveSchema = {
   },
 };
 
-export function createApp({ engine, staticRoot, publicPort, logger = false }: AppOptions) {
+export function createApp({ engine, staticRoot, gameDbPath, publicPort, logger = false }: AppOptions) {
   const app = Fastify({
     logger, logController: new Fastify.LogController({ disableRequestLogging: true }), trustProxy: false,
     bodyLimit, requestTimeout: 15_000, connectionTimeout: 15_000,
@@ -38,7 +40,9 @@ export function createApp({ engine, staticRoot, publicPort, logger = false }: Ap
     if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     if (!host || !hosts.has(host)) throw new ServiceError('FORBIDDEN');
-    if (req.method === 'POST' && req.headers.origin !== undefined && req.headers.origin !== 'http://' + host) {
+    const usesOrigin = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' ||
+      /^\/api\/games(?:[/?]|$)/.test(req.url);
+    if (usesOrigin && req.headers.origin !== undefined && req.headers.origin !== 'http://' + host) {
       throw new ServiceError('FORBIDDEN');
     }
   });
@@ -62,11 +66,7 @@ export function createApp({ engine, staticRoot, publicPort, logger = false }: Ap
   app.get(prefix + '/health', async () => ({ ready: engine.ready, humanReady: engine.humanReady }));
   app.post<{ Body: MoveBody }>(prefix + '/move', {
     schema: { body: moveSchema },
-    onRequest: async (req) => {
-      if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-        throw new ServiceError('UNSUPPORTED_MEDIA_TYPE');
-      }
-    },
+    onRequest: requireJson,
   }, async (req, reply) => {
     const { moves, level } = req.body;
     const position = replay(moves);
@@ -86,6 +86,7 @@ export function createApp({ engine, staticRoot, publicPort, logger = false }: Ap
       reply.raw.off('close', abort);
     }
   });
+  registerGameRoutes(app, gameDbPath);
   if (staticRoot) void app.register(staticFiles, { root: staticRoot, dotfiles: 'ignore' });
   return app;
 }

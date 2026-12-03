@@ -13,6 +13,7 @@ services:
       KATAGO_MODEL: /models/model.bin.gz
       KATAGO_MODEL_SHA256: "${KATAGO_MODEL_SHA256:?Set the verified model SHA-256}"
     volumes:
+      - games:/data
       - type: bind
         source: ${KATAGO_MODEL_PATH:?Set the absolute WSL path to the verified model}
         target: /models/model.bin.gz
@@ -40,3 +41,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 65s
+
+volumes:
+  games:
+    name: ${KATAGO_GAMES_VOLUME:-go-influence-katago_games}

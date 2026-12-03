@@ -71,6 +71,14 @@ export type RuleGame = Readonly<{
   undo: () => void;
   /** 清盘：回到空盘黑先。 */
   clear: () => void;
+  /** 从着手序列与可选死子/确认状态恢复完整局面；若着手非法则返回 false 且不改动原状态。 */
+  restore: (
+    snapshot: Readonly<{
+      moves: readonly (number | null)[];
+      dead?: readonly number[];
+      confirmed?: boolean;
+    }>,
+  ) => boolean;
   /** 整块切换死子标记；只在待确认阶段生效。返回是否发生变化。 */
   toggleDead: (index: number) => boolean;
   /** 确认计分并冻结结果。 */
@@ -183,6 +191,45 @@ export function useRuleGame(): RuleGame {
     confirmedState.value = false;
   }
 
+  function restore(
+    snapshot: Readonly<{
+      moves: readonly (number | null)[];
+      dead?: readonly number[];
+      confirmed?: boolean;
+    }>,
+  ): boolean {
+    const nextStack: RulePosition[] = [createRulePosition()];
+    for (const move of snapshot.moves) {
+      const top = nextStack[nextStack.length - 1]!;
+      const outcome = playRuleAction(top, move);
+      if (!outcome.ok) {
+        return false;
+      }
+      nextStack.push(outcome.position);
+    }
+
+    const finalPosition = nextStack[nextStack.length - 1]!;
+    const canScore = finalPosition.consecutivePasses >= 2;
+    const nextDead = new Set<number>();
+    if (canScore && snapshot.dead !== undefined) {
+      for (const point of snapshot.dead) {
+        if (
+          Number.isInteger(point) &&
+          point >= 0 &&
+          point < finalPosition.board.length &&
+          finalPosition.board[point] !== null
+        ) {
+          nextDead.add(point);
+        }
+      }
+    }
+
+    stack.value = Object.freeze(nextStack);
+    deadState.value = nextDead.size > 0 ? nextDead : NO_DEAD;
+    confirmedState.value = Boolean(canScore && snapshot.confirmed);
+    return true;
+  }
+
   function toggleDead(index: number): boolean {
     if (phase.value !== 'finished') {
       return false;
@@ -251,6 +298,7 @@ export function useRuleGame(): RuleGame {
     pass,
     undo,
     clear,
+    restore,
     toggleDead,
     confirmScoring,
     reopenScoring,
