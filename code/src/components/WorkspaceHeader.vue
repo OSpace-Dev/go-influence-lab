@@ -27,21 +27,21 @@ const emit = defineEmits<{
 const MODE_OPTIONS = [
   {
     value: 'free',
-    label: '自由试摆',
+    label: '🎯 自由探索',
     caption: '随心换色 · 无规则限制',
-    title: '自由试摆：黑白随时切换，同色可连摆，不判提子/禁入/打劫',
+    title: '自由探索：黑白随时切换，同色可连摆，不判提子/禁入/打劫',
   },
   {
     value: 'alternate',
-    label: '黑白轮流',
+    label: '⚫⚪ 对弈练习',
     caption: '自动换色 · 规则生效',
-    title: '黑白轮流：空盘黑先、自动换色；提子、禁入、简单劫生效，不数子',
+    title: '对弈练习：空盘黑先、自动换色；提子、禁入、简单劫生效，不数子',
   },
   {
     value: 'rule',
-    label: '规则对局',
+    label: '📋 完整对局',
     caption: '独立盘面 · 停着数子',
-    title: '规则对局：独立盘面，自动轮流、提子、禁入、简单劫、停着与标死数子',
+    title: '完整对局：独立盘面，自动轮流、提子、禁入、简单劫、停着与标死数子',
   },
 ] as const satisfies readonly {
   value: WorkspaceMode;
@@ -346,6 +346,7 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
 
 .mode-switch__btn--active {
   border-color: var(--color-accent-border);
+  border-bottom: 3px solid var(--color-accent);
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
 }

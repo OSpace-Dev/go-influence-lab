@@ -24,6 +24,14 @@ const props = defineProps<{
 const showsInfluence = computed(() => props.displayMode === 'full');
 const showsDelta = computed(() => props.displayMode !== 'hidden');
 
+const AB_COMPARE_STEPS = [
+  { step: 1, desc: '在自由试摆或黑白轮流模式下，点"🔀 试下两步"或按 C 键' },
+  { step: 2, desc: '锁定当前盘面和颜色，可分别在 A、B 两个槽中尝试不同的落子' },
+  { step: 3, desc: '点 A / B 在两个方案间快速切换，实时对比势力变化' },
+  { step: 4, desc: '按 Z 或右键撤销该槽的一步，或点"清除"清空整个槽' },
+  { step: 5, desc: '完成对比后，按 Esc 或点"返回"回到原盘面' },
+] as const;
+
 const SHORTCUTS = [
   { keys: ['右键', 'Z'], label: '撤销一手（对比中清除当前槽）' },
   { keys: ['X'], label: '自由试摆下切换黑/白子' },
@@ -78,6 +86,24 @@ const SHORTCUTS = [
       </ul>
     </div>
 
+    <div class="legend__group legend__group--ab-compare" aria-labelledby="ab-compare-heading">
+      <h3 class="legend__heading legend__heading--highlight" id="ab-compare-heading">
+        <span class="legend__badge">✨ 新手推荐</span>
+        🔀 A/B 同局面对比
+      </h3>
+      <p class="legend__note legend__note--intro"><strong>场景</strong>：想快速对比两步棋，对比黑白两手候选</p>
+      <ol class="legend__ab-steps">
+        <li v-for="item in AB_COMPARE_STEPS" :key="item.step" class="legend__ab-step">
+          <span class="legend__ab-step-num">{{ item.step }}</span>
+          <span class="legend__ab-step-desc">{{ item.desc }}</span>
+        </li>
+      </ol>
+      <div class="legend__ab-tips">
+        <p class="legend__tip"><strong>快捷键</strong>：C 进入 / A B 切槽 / Z 撤销 / Esc 返回</p>
+        <p class="legend__tip"><strong>提示</strong>：原盘不受影响，对比数据不保存。</p>
+      </div>
+    </div>
+
     <div class="legend__group">
       <h3 class="legend__heading">当前模式规则</h3>
       <p v-if="ruleMode" class="legend__note">
@@ -105,6 +131,7 @@ const SHORTCUTS = [
           <span class="legend__shortcut-desc">{{ item.label }}</span>
         </li>
       </ul>
+      <p class="legend__shortcuts-note">💡 其他按键可长按图例右上"?"查看。</p>
     </div>
   </section>
 </template>
@@ -308,5 +335,106 @@ const SHORTCUTS = [
 
 .legend__shortcut-desc {
   line-height: 1.4;
+}
+
+/* A/B 对比专项章节 */
+.legend__group--ab-compare {
+  padding: 10px 10px;
+  border: 1px solid var(--color-info-border, #d0e8f2);
+  border-radius: var(--radius-xs);
+  background: var(--color-info-soft, #f0f8fc);
+}
+
+.legend__heading--highlight {
+  color: var(--color-info-strong, #0066cc);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--color-warning-soft, #fff3cd);
+  color: var(--color-warning-strong, #856404);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.legend__note--intro {
+  margin: 2px 0 8px 0;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+}
+
+.legend__ab-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend__ab-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+
+.legend__ab-step-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-info-strong, #0066cc);
+  color: white;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.legend__ab-step-desc {
+  flex: 1;
+  padding-top: 2px;
+}
+
+.legend__ab-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-info-border, #d0e8f2);
+}
+
+.legend__tip {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.legend__tip strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.legend__shortcuts-note {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  margin-top: 6px;
+  margin-bottom: 0;
+  font-style: italic;
 }
 </style>

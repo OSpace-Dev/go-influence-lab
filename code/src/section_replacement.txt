@@ -1,0 +1,89 @@
+        <!-- 3. 中国数子（仅数子阶段时渲染，其他阶段不占位） -->
+        <section v-if="isRule && rule.phase.value === 'finished'" class="card" aria-labelledby="score-panel-heading">
+          <h2 id="score-panel-heading" class="visually-hidden">中国数子</h2>
+          <AreaScorePanel
+            :phase="rulePhase"
+            :score="rule.score.value"
+            :estimate="rule.estimate.value"
+            :dead-count="rule.deadCount.value"
+            :captures="rule.captures.value"
+            @confirm="onConfirmScore"
+            @reopen="onReopenScore"
+          />
+        </section>
+
+        <!-- 4. 高级设置（可折叠，默认折叠） -->
+        <section class="card" aria-labelledby="advanced-heading">
+          <div class="card__head">
+            <button
+              type="button"
+              class="advanced__toggle"
+              :aria-expanded="!advancedSettingsCollapsed"
+              aria-controls="advanced-body"
+              @click="toggleAdvancedSettings"
+            >
+              <span class="advanced__toggle-icon">{{ advancedSettingsCollapsed ? '▶' : '▼' }}</span>
+              <h2 id="advanced-heading" class="card__title">高级设置</h2>
+              <span class="advanced__item-count">(3 项)</span>
+            </button>
+          </div>
+
+          <div
+            v-show="!advancedSettingsCollapsed"
+            id="advanced-body"
+            class="advanced__body"
+          >
+            <div class="field">
+              <span id="stone-style-heading" class="field__label">棋子质感</span>
+              <div class="stone-styles" role="group" aria-labelledby="stone-style-heading">
+                <button
+                  v-for="option in STONE_STYLE_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  class="style-chip"
+                  :class="{ 'style-chip--active': stoneStyle === option.value }"
+                  :aria-pressed="stoneStyle === option.value"
+                  :title="option.description"
+                  @click="onStoneStyleChange(option.value)"
+                >
+                  <span class="style-chip__preview" aria-hidden="true">
+                    <span :class="`style-chip__stone style-chip__stone--${option.value}-b`"></span>
+                    <span :class="`style-chip__stone style-chip__stone--${option.value}-w`"></span>
+                  </span>
+                  <span class="style-chip__name">{{ option.label }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span id="influence-side-heading" class="field__label">势力图层 <kbd>V</kbd></span>
+              <div class="seg" role="group" aria-labelledby="influence-side-heading">
+                <button
+                  v-for="option in DISPLAY_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  class="seg__btn seg__btn--sm"
+                  :class="{ 'seg__btn--active': activeDisplayMode === option.value }"
+                  :aria-pressed="activeDisplayMode === option.value"
+                  @click="onDisplayChange(option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="switch"
+              role="switch"
+              :aria-checked="showNumbers"
+              aria-labelledby="numbers-side-label"
+              @click="onToggleNumbers"
+            >
+              <span id="numbers-side-label" class="switch__label">显示棋子手数 <kbd>N</kbd></span>
+              <span class="switch__track" aria-hidden="true">
+                <span class="switch__thumb"></span>
+              </span>
+            </button>
+          </div>
+        </section>

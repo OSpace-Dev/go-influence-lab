@@ -8,7 +8,7 @@
  * - 守住「示意非地盘/非胜率」声明，不使用「领先/胜率/胜负」等词。
  */
 
-import { computed, shallowRef } from 'vue';
+import { computed, onMounted, shallowRef } from 'vue';
 
 import { influenceBarLabel, sideSummaryText, type InfluenceSummary } from '../ui/influenceSummary';
 
@@ -21,6 +21,20 @@ const props = defineProps<{
 }>();
 
 const collapsed = shallowRef(false);
+
+/** 从 localStorage 读取折叠状态，初始化后始终跟踪 */
+onMounted(() => {
+  const stored = localStorage.getItem('forceSummary.collapsed');
+  if (stored === 'true') {
+    collapsed.value = true;
+  }
+});
+
+/** 状态变化时持久化 */
+function toggleCollapsed(): void {
+  collapsed.value = !collapsed.value;
+  localStorage.setItem('forceSummary.collapsed', String(collapsed.value));
+}
 
 const blackPercent = computed(() => Math.round(props.summary.black.share * 100));
 const whitePercent = computed(() => (props.summary.hasInfluence ? 100 - blackPercent.value : 0));
@@ -95,13 +109,17 @@ const emptyText = computed(() =>
         class="balance__toggle"
         :aria-expanded="!collapsed"
         aria-controls="balance-body"
-        @click="collapsed = !collapsed"
+        @click="toggleCollapsed"
       >
         {{ collapsed ? '展开' : '收起' }}
       </button>
     </div>
 
-    <div v-show="!collapsed" id="balance-body" class="balance__body">
+    <div
+      id="balance-body"
+      class="balance__body"
+      :class="{ 'balance__body--collapsed': collapsed }"
+    >
       <template v-if="barSegments.length > 0">
         <div class="balance__bar" role="img" :aria-label="barLabel">
           <span
@@ -220,6 +238,13 @@ const emptyText = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 9px;
+  max-height: var(--balance-height-expanded, 500px);
+  overflow: hidden;
+  transition: max-height var(--duration-normal) var(--ease-standard);
+}
+
+.balance__body--collapsed {
+  max-height: 0;
 }
 
 .balance__bar {

@@ -44,6 +44,12 @@
   --color-danger-border: rgb(228 108 92 / 46%);
   --color-danger-solid: #b63d2d;
 
+  --color-success: #4caf8d;
+  --color-success-strong: #8dd9bb;
+  --color-success-soft: rgb(76 175 141 / 14%);
+  --color-success-border: rgb(76 175 141 / 44%);
+  --color-success-text: #8dd9bb;
+
   /* 文字层级（在 #181e27 / #202734 表面上均满足 WCAG AA >= 4.5:1） */
   --color-text: #eef1f5;
   --color-text-secondary: #c1cad6;

@@ -8,7 +8,7 @@
  * - `useRuleGame`：规则对局（提子、禁入、简单劫、停着、数子），快照栈撤销。
  */
 
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, defineExpose, nextTick, shallowRef, useTemplateRef, watch } from 'vue';
 
 import AiGameWorkspace from './components/AiGameWorkspace.vue';
 import AreaScorePanel from './components/AreaScorePanel.vue';
@@ -66,6 +66,13 @@ const boardMode = shallowRef<WorkspaceMode>('free');
 const isRule = computed(() => boardMode.value === 'rule');
 const isAlternate = computed(() => boardMode.value === 'alternate');
 
+/** 右侧栏过渡状态：切换模式时淡出再淡入 */
+const inspectorTransitioning = shallowRef(false);
+
+const inspectorClass = computed(() => ({
+  'inspector--transitioning': inspectorTransitioning.value,
+}));
+
 /** 独立棋谱研习 / 人机对局工作区开关：切入时冻结并隐藏原会话，返回时原模式与盘面原样保留。 */
 const studyOpen = shallowRef(false);
 const aiOpen = shallowRef(false);
@@ -114,27 +121,68 @@ const fitViewport = useFitViewport();
 const confirmingClear = shallowRef(false);
 const confirmButton = useTemplateRef<HTMLButtonElement>('confirmButton');
 
+/** 高级设置卡片折叠状态（持久化到 localStorage）。 */
+const advancedSettingsCollapsed = shallowRef(true);
+
 /** 图例与快捷键引导抽屉（可从顶栏随时呼出或按 `?` 切换）。 */
 const guideOpen = shallowRef(false);
 const guideCloseButton = useTemplateRef<HTMLButtonElement>('guideCloseButton');
 
 /** 唯一的状态反馈条（错误或阶段转折时出现）。 */
 const notice = shallowRef('');
-const noticeTone = shallowRef<'error' | 'info'>('info');
-const noticeIsError = computed(() => noticeTone.value === 'error');
+const noticeTone = shallowRef<'error' | 'info' | 'success'>('info');
+const noticeTimeoutId = shallowRef<number | null>(null);
 
-function setNotice(text: string, tone: 'error' | 'info' = 'info'): void {
+const noticeIcon = computed(() => {
+  switch (noticeTone.value) {
+    case 'error':
+      return '🚫';
+    case 'success':
+      return '✓';
+    case 'info':
+    default:
+      return 'ℹ️';
+  }
+});
+
+function setNotice(text: string, tone: 'error' | 'info' | 'success' = 'info', dismissAfter = 1500): void {
+  // 清除任何已存在的超时
+  if (noticeTimeoutId.value !== null) {
+    clearTimeout(noticeTimeoutId.value);
+  }
+
   notice.value = text;
   noticeTone.value = tone;
+
+  // 设置自动消失
+  if (dismissAfter > 0) {
+    const timeoutId = window.setTimeout(() => {
+      if (notice.value === text) {
+        clearNotice();
+      }
+    }, dismissAfter);
+    noticeTimeoutId.value = timeoutId;
+  }
 }
 
 function reportProblem(text: string): void {
-  setNotice(text, 'error');
+  setNotice(text, 'error', 1500);
 }
 
+function reportSuccess(text: string): void {
+  setNotice(text, 'success', 1500);
+}
+
+defineExpose({ reportSuccess });
+
 function clearNotice(): void {
+  if (noticeTimeoutId.value !== null) {
+    clearTimeout(noticeTimeoutId.value);
+    noticeTimeoutId.value = null;
+  }
   if (notice.value !== '') {
-    setNotice('');
+    notice.value = '';
+    noticeTone.value = 'info';
   }
 }
 
@@ -465,17 +513,37 @@ function confirmClear(): void {
   onClear();
 }
 
+function toggleAdvancedSettings(): void {
+  advancedSettingsCollapsed.value = !advancedSettingsCollapsed.value;
+  localStorage.setItem('advancedSettings.collapsed', String(advancedSettingsCollapsed.value));
+}
+
 function onModeChange(next: WorkspaceMode): void {
   if (next === boardMode.value) {
     return;
   }
   exitComparison();
-  boardMode.value = next;
-  if (next !== 'rule') {
-    setMode(next);
-  }
-  clearNotice();
-  confirmingClear.value = false;
+  // 开始过渡：右侧栏淡出
+  inspectorTransitioning.value = true;
+  setTimeout(() => {
+    boardMode.value = next;
+    if (next !== 'rule') {
+      setMode(next);
+    }
+    clearNotice();
+    confirmingClear.value = false;
+    // DOM 更新后立即淡入
+    void nextTick(() => {
+      inspectorTransitioning.value = false;
+    });
+    // 切换模式成功提示，1.5秒后自动消失
+    setNotice('切换成功，盘面保留', 'info');
+    setTimeout(() => {
+      if (notice.value === '切换成功，盘面保留') {
+        clearNotice();
+      }
+    }, 1500);
+  }, 200);
 }
 
 function onColorChange(color: Color): void {
@@ -563,6 +631,20 @@ useWorkspaceShortcuts({
   toggleGuide,
 });
 
+
+watch(
+  () => overlayWorkspaceOpen.value,
+  (isOpen) => {
+    if (!isOpen) {
+      const stored = localStorage.getItem('advancedSettings.collapsed');
+      if (stored !== null) {
+        advancedSettingsCollapsed.value = stored === 'true';
+      }
+    }
+  },
+  { immediate: true },
+);
+
 watch(
   () => (isRule.value ? rule.canClear.value : canClear.value),
   (value) => {
@@ -581,329 +663,374 @@ watch(boardMode, () => {
   <div class="studio" :class="{ 'studio--study': overlayWorkspaceOpen }">
     <a class="studio__skip" href="#board-region">跳到棋盘</a>
 
-    <StudyWorkspace
-      v-if="studyOpen"
-      :fit-height="fitViewport"
-      :stone-style="stoneStyle"
-      :return-label="returnModeLabel"
-      @exit="exitStudy"
-    />
-
-    <AiGameWorkspace
-      v-else-if="aiOpen"
-      :fit-height="fitViewport"
-      :stone-style="stoneStyle"
-      :return-label="returnModeLabel"
-      @exit="exitAi"
-    />
-
-    <template v-else>
-      <WorkspaceHeader
-        ref="headerRef"
-        :mode="boardMode"
-        :guide-open="guideOpen"
-        :study-active="studyOpen"
-        :ai-active="aiOpen"
-        @update:mode="onModeChange"
-        @toggle-guide="toggleGuide"
-        @open-study="openStudy"
-        @open-ai="openAi"
+    <Transition name="workspace-fade" mode="out-in">
+      <!-- 研习工作区 -->
+      <StudyWorkspace
+        v-if="studyOpen"
+        key="study"
+        :fit-height="fitViewport"
+        :stone-style="stoneStyle"
+        :return-label="returnModeLabel"
+        @exit="exitStudy"
       />
 
-      <main class="workspace">
-      <!-- 左侧核心舞台：快捷操控条 + 19 路棋盘主视觉 -->
-      <section id="board-region" class="stage" aria-labelledby="board-heading">
-        <h2 id="board-heading" class="visually-hidden">棋盘工作区</h2>
+      <!-- 人机对局工作区 -->
+      <AiGameWorkspace
+        v-else-if="aiOpen"
+        key="ai"
+        :fit-height="fitViewport"
+        :stone-style="stoneStyle"
+        :return-label="returnModeLabel"
+        @exit="exitAi"
+      />
 
-        <BoardActionDock
+      <!-- 主工作区（自由试摆 / 黑白轮流 / 规则对局） -->
+      <div v-else key="main" class="workspace-container">
+        <WorkspaceHeader
+          ref="headerRef"
           :mode="boardMode"
-          :current-color="activeNextColor"
-          :display-mode="activeDisplayMode"
-          :show-numbers="showNumbers"
-          :can-undo="activeCanUndo"
-          :can-pass="rule.canPass.value"
-          :is-comparing="isComparing"
-          :active-slot="comparison.activeSlot.value"
-          :rule-phase="rulePhase"
-          :move-count="activeMoveCount"
-          @change-color="onColorChange"
-          @change-display="onDisplayChange"
-          @toggle-numbers="onToggleNumbers"
-          @undo="onUndo"
-          @pass="onPass"
-          @toggle-compare="toggleComparison"
-          @select-slot="comparison.select"
+          :guide-open="guideOpen"
+          :study-active="studyOpen"
+          :ai-active="aiOpen"
+          @update:mode="onModeChange"
+          @toggle-guide="toggleGuide"
+          @open-study="openStudy"
+          @open-ai="openAi"
         />
 
-        <!-- 唯一状态播报点：贴近棋盘顶部，操作报错或进入数子时第一眼可见 -->
-        <p
-          v-if="notice"
-          class="notice"
-          :class="{ 'notice--error': noticeIsError }"
-          role="status"
-          aria-live="polite"
-        >
-          <span class="notice__text">{{ notice }}</span>
-          <button
-            type="button"
-            class="notice__dismiss"
-            aria-label="关闭提示"
-            @click="clearNotice"
-          >
-            ✕
-          </button>
-        </p>
+        <main class="workspace">
+          <!-- 左侧核心舞台：快捷操控条 + 19 路棋盘主视觉 -->
+          <section id="board-region" class="stage" aria-labelledby="board-heading">
+            <h2 id="board-heading" class="visually-hidden">棋盘工作区</h2>
 
-        <div class="stage__board">
-          <GoBoard
-            :board="activeBoard"
-            :influence="activeInfluence"
-            :move-delta="activeMoveDelta"
-            :display-mode="activeDisplayMode"
-            :last-move="activeLastMove"
-            :next-color="activeNextColor"
-            :fit-height="fitViewport"
-            :numbers="activeNumbers"
-            :show-numbers="showNumbers"
-            :dead="activeDead"
-            :mark-dead="markDead"
-            :stone-style="stoneStyle"
-            :hint="boardHint"
-            :aria-hint="boardAriaHint"
-            @place="onPlace"
-            @undo="onUndo"
-            @toggle-dead="onToggleDead"
-          />
-        </div>
-      </section>
-
-      <!-- 右侧专注检视栏：实时势力 -> 当前模式任务 -> 数子（规则模式）-> 棋面样式 -->
-      <aside class="inspector" aria-label="势力读数与局面控制">
-        <!-- 1. 双方势力：常驻首位，与棋盘同源同帧 -->
-        <section class="card" aria-labelledby="balance-panel-heading">
-          <h2 id="balance-panel-heading" class="visually-hidden">双方势力</h2>
-          <ForceBalancePanel
-            :summary="forceSummary"
-            :layer-hidden="activeDisplayMode === 'hidden'"
-            :changed-points="changedPointsCount"
-          />
-        </section>
-
-        <!-- 2. 当前任务控制区：随模式/对比状态自适应 -->
-        <section class="card" aria-labelledby="task-heading">
-          <div class="card__head">
-            <h2 id="task-heading" class="card__title">
-              {{ isRule ? '规则对局进程' : isComparing ? '对比沙盒' : isAlternate ? '黑白轮流进程' : '自由试摆控制' }}
-            </h2>
-            <span v-if="!isRule && !isComparing" class="card__badge">
-              {{ moveCount }} 手
-            </span>
-          </div>
-
-          <RuleControls
-            v-if="isRule"
-            :next-color="rule.nextColor.value"
-            :action-count="rule.actionCount.value"
-            :consecutive-passes="rule.consecutivePasses.value"
-            :captures="rule.captures.value"
-            :phase="rulePhase"
-            :last-action="rule.lastAction.value"
-            :can-undo="rule.canUndo.value"
-            :can-pass="rule.canPass.value"
-            :can-clear="rule.canClear.value"
-            @pass="onPass"
-            @undo="onUndo"
-            @clear="onClear"
-          />
-
-          <template v-else>
-            <MoveComparisonPanel
-              v-if="isComparing"
-              :slot-a="comparison.slotA.value"
-              :slot-b="comparison.slotB.value"
+            <BoardActionDock
+              :mode="boardMode"
+              :current-color="activeNextColor"
+              :display-mode="activeDisplayMode"
+              :show-numbers="showNumbers"
+              :can-undo="activeCanUndo"
+              :can-pass="rule.canPass.value"
+              :is-comparing="isComparing"
               :active-slot="comparison.activeSlot.value"
-              :lock-color="comparison.lockColor.value"
-              :move-count="comparison.moveCount.value"
-              :candidate-number="comparison.candidateNumber.value"
-              @select="comparison.select"
-              @clear="onClearCandidate"
-              @exit="exitComparison"
+              :rule-phase="rulePhase"
+              :move-count="activeMoveCount"
+              @change-color="onColorChange"
+              @change-display="onDisplayChange"
+              @toggle-numbers="onToggleNumbers"
+              @undo="onUndo"
+              @pass="onPass"
+              @toggle-compare="toggleComparison"
+              @select-slot="comparison.select"
             />
 
-            <template v-else>
-              <div v-if="isAlternate" class="status-banner">
-                <span
-                  class="stone-dot"
-                  :class="`stone-dot--${currentColor}`"
-                  aria-hidden="true"
-                ></span>
-                <span class="status-banner__main">{{ turnNotice }}</span>
-                <span class="status-banner__sub">
-                  最近 {{ lastMoveLabel ?? '未落子' }}
+            <!-- 唯一状态播报点：贴近棋盘顶部，操作报错或进入数子时第一眼可见 -->
+            <p
+              v-if="notice"
+              class="notice"
+              :class="`notice--${noticeTone}`"
+              role="status"
+              aria-live="polite"
+            >
+              <span class="notice__icon" aria-hidden="true">{{ noticeIcon }}</span>
+              <span class="notice__text">{{ notice }}</span>
+              <button
+                type="button"
+                class="notice__dismiss"
+                aria-label="关闭提示"
+                @click="clearNotice"
+              >
+                ✕
+              </button>
+            </p>
+
+            <div class="stage__board">
+              <GoBoard
+                :board="activeBoard"
+                :influence="activeInfluence"
+                :move-delta="activeMoveDelta"
+                :display-mode="activeDisplayMode"
+                :last-move="activeLastMove"
+                :next-color="activeNextColor"
+                :fit-height="fitViewport"
+                :numbers="activeNumbers"
+                :show-numbers="showNumbers"
+                :dead="activeDead"
+                :mark-dead="markDead"
+                :stone-style="stoneStyle"
+                :hint="boardHint"
+                :aria-hint="boardAriaHint"
+                @place="onPlace"
+                @undo="onUndo"
+                @toggle-dead="onToggleDead"
+              />
+            </div>
+          </section>
+
+          <!-- 右侧专注检视栏：实时势力 -> 当前模式任务 -> 数子（规则模式）-> 棋面样式 -->
+          <aside class="inspector" :class="inspectorClass" aria-label="势力读数与局面控制">
+            <!-- 1. 双方势力：常驻首位，与棋盘同源同帧 -->
+            <section class="card" aria-labelledby="balance-panel-heading">
+              <h2 id="balance-panel-heading" class="visually-hidden">双方势力</h2>
+              <ForceBalancePanel
+                :summary="forceSummary"
+                :layer-hidden="activeDisplayMode === 'hidden'"
+                :changed-points="changedPointsCount"
+              />
+            </section>
+
+            <!-- 2. 当前任务控制区：随模式/对比状态自适应 -->
+            <section class="card" aria-labelledby="task-heading">
+              <div class="card__head">
+                <h2 id="task-heading" class="card__title">
+                  {{ isRule ? '规则对局进程' : isComparing ? '对比沙盒' : isAlternate ? '黑白轮流进程' : '自由试摆控制' }}
+                </h2>
+                <span v-if="!isRule && !isComparing" class="card__badge">
+                  {{ moveCount }} 手
                 </span>
               </div>
 
-              <div v-if="isAlternate" class="mini-stats">
-                <div class="mini-stats__cell">
-                  <span class="mini-stats__label">黑方提子</span>
-                  <strong class="mini-stats__value">{{ captures.black }}</strong>
-                </div>
-                <div class="mini-stats__cell">
-                  <span class="mini-stats__label">白方提子</span>
-                  <strong class="mini-stats__value">{{ captures.white }}</strong>
-                </div>
+              <!-- A/B 对比快速入口：在自由/轮流模式下始终突出显示 -->
+              <div v-if="!isRule && !isComparing" class="compare-entry">
+                <button
+                  type="button"
+                  class="compare-entry__btn"
+                  @click="startComparison"
+                >
+                  <span class="compare-entry__icon">🔀</span>
+                  <span class="compare-entry__text">试下两步</span>
+                  <span class="compare-entry__hint"><kbd>C</kbd></span>
+                </button>
               </div>
 
+              <RuleControls
+                v-if="isRule"
+                :next-color="rule.nextColor.value"
+                :action-count="rule.actionCount.value"
+                :consecutive-passes="rule.consecutivePasses.value"
+                :captures="rule.captures.value"
+                :phase="rulePhase"
+                :last-action="rule.lastAction.value"
+                :can-undo="rule.canUndo.value"
+                :can-pass="rule.canPass.value"
+                :can-clear="rule.canClear.value"
+                @pass="onPass"
+                @undo="onUndo"
+                @clear="onClear"
+              />
+
               <template v-else>
-                <div class="color-picker">
-                  <span id="color-heading" class="field__label">当前执子 <kbd>X</kbd></span>
-                  <div class="seg" role="group" aria-labelledby="color-heading">
+                <MoveComparisonPanel
+                  v-if="isComparing"
+                  :slot-a="comparison.slotA.value"
+                  :slot-b="comparison.slotB.value"
+                  :active-slot="comparison.activeSlot.value"
+                  :lock-color="comparison.lockColor.value"
+                  :move-count="comparison.moveCount.value"
+                  :candidate-number="comparison.candidateNumber.value"
+                  @select="comparison.select"
+                  @clear="onClearCandidate"
+                  @exit="exitComparison"
+                />
+
+                <template v-else>
+                  <div v-if="isAlternate" class="status-banner">
+                    <span
+                      class="stone-dot"
+                      :class="`stone-dot--${currentColor}`"
+                      aria-hidden="true"
+                    ></span>
+                    <span class="status-banner__main">{{ turnNotice }}</span>
+                    <span class="status-banner__sub">
+                      最近 {{ lastMoveLabel ?? '未落子' }}
+                    </span>
+                  </div>
+
+                  <div v-if="isAlternate" class="mini-stats">
+                    <div class="mini-stats__cell">
+                      <span class="mini-stats__label">黑方提子</span>
+                      <strong class="mini-stats__value">{{ captures.black }}</strong>
+                    </div>
+                    <div class="mini-stats__cell">
+                      <span class="mini-stats__label">白方提子</span>
+                      <strong class="mini-stats__value">{{ captures.white }}</strong>
+                    </div>
+                  </div>
+
+                  <template v-else>
+                    <div class="color-picker">
+                      <span id="color-heading" class="field__label">当前执子 <kbd>X</kbd></span>
+                      <div class="seg" role="group" aria-labelledby="color-heading">
+                        <button
+                          v-for="option in COLOR_OPTIONS"
+                          :key="option.value"
+                          type="button"
+                          class="seg__btn"
+                          :class="{ 'seg__btn--active': currentColor === option.value }"
+                          :aria-pressed="currentColor === option.value"
+                          @click="onColorChange(option.value)"
+                        >
+                          <span
+                            class="stone-dot"
+                            :class="`stone-dot--${option.value}`"
+                            aria-hidden="true"
+                          ></span>
+                          {{ option.label }}
+                        </button>
+                      </div>
+                    </div>
+                    <p class="card__meta">
+                      最近一手：<strong>{{ lastMoveLabel ?? '空盘尚未落子' }}</strong>
+                    </p>
+                  </template>
+
+                  <div class="action-row">
+                    <button type="button" class="btn" :disabled="!canUndo" @click="onUndo">
+                      撤销一手
+                    </button>
                     <button
-                      v-for="option in COLOR_OPTIONS"
+                      type="button"
+                      class="btn btn--danger"
+                      :disabled="!canClear"
+                      @click="requestClear"
+                    >
+                      清盘
+                    </button>
+                  </div>
+
+                  <div class="confirm-wrapper" :class="{ 'confirm-wrapper--expanded': confirmingClear }">
+                    <div class="confirm">
+                      <p class="confirm__text" role="alert">
+                        清空全部 {{ moveCount }} 手？此操作无法撤销。
+                      </p>
+                      <div class="confirm__actions">
+                        <button
+                          ref="confirmButton"
+                          type="button"
+                          class="btn btn--danger-solid"
+                          @click="confirmClear"
+                        >
+                          确认清盘
+                        </button>
+                        <button type="button" class="btn" @click="cancelClear">取消</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="compare-cta"
+                    title="锁定当前盘面与下一手颜色，对比 A/B 两手候选；按 C 键快速切换"
+                    @click="startComparison"
+                  >
+                    <span class="compare-cta__title">🔀 试下两步</span>
+                    <span class="compare-cta__desc">锁定当前盘面，对比黑白两手候选 <kbd>C</kbd></span>
+                  </button>
+                </template>
+              </template>
+            </section>
+
+            <!-- 3. 中国数子（仅规则对局模式出现） -->
+            <section v-if="isRule && rule.phase.value === 'finished'" class="card" aria-labelledby="score-panel-heading">
+              <h2 id="score-panel-heading" class="visually-hidden">中国数子</h2>
+              <AreaScorePanel
+                :phase="rulePhase"
+                :score="rule.score.value"
+                :estimate="rule.estimate.value"
+                :dead-count="rule.deadCount.value"
+                :captures="rule.captures.value"
+                @confirm="onConfirmScore"
+                @reopen="onReopenScore"
+              />
+            </section>
+
+            <!-- 4. 高级设置（可折叠，默认折叠） -->
+            <section class="card" aria-labelledby="advanced-heading">
+              <div class="card__head">
+                <button
+                  type="button"
+                  class="advanced__toggle"
+                  :aria-expanded="!advancedSettingsCollapsed"
+                  aria-controls="advanced-body"
+                  @click="toggleAdvancedSettings"
+                >
+                  <span class="advanced__toggle-icon">{{ advancedSettingsCollapsed ? '▶' : '▼' }}</span>
+                  <h2 id="advanced-heading" class="card__title">高级设置</h2>
+                  <span class="advanced__item-count">(3 项)</span>
+                </button>
+              </div>
+              <p v-if="!advancedSettingsCollapsed" class="card__desc">
+                调整棋子质感、势力图层显示与手数标记，细化棋盘呈现。
+              </p>
+
+              <div
+                v-if="true"
+                id="advanced-body"
+                :class="{ 'advanced__body--collapsed': advancedSettingsCollapsed }"
+                class="advanced__body"
+              >
+                <div class="field">
+                  <span id="stone-style-heading" class="field__label">棋子质感</span>
+                  <div class="stone-styles" role="group" aria-labelledby="stone-style-heading">
+                    <button
+                      v-for="option in STONE_STYLE_OPTIONS"
                       :key="option.value"
                       type="button"
-                      class="seg__btn"
-                      :class="{ 'seg__btn--active': currentColor === option.value }"
-                      :aria-pressed="currentColor === option.value"
-                      @click="onColorChange(option.value)"
+                      class="style-chip"
+                      :class="{ 'style-chip--active': stoneStyle === option.value }"
+                      :aria-pressed="stoneStyle === option.value"
+                      :title="option.description"
+                      @click="onStoneStyleChange(option.value)"
                     >
-                      <span
-                        class="stone-dot"
-                        :class="`stone-dot--${option.value}`"
-                        aria-hidden="true"
-                      ></span>
+                      <span class="style-chip__preview" aria-hidden="true">
+                        <span :class="`style-chip__stone style-chip__stone--${option.value}-b`"></span>
+                        <span :class="`style-chip__stone style-chip__stone--${option.value}-w`"></span>
+                      </span>
+                      <span class="style-chip__name">{{ option.label }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <span id="influence-side-heading" class="field__label">势力图层 <kbd>V</kbd></span>
+                  <div class="seg" role="group" aria-labelledby="influence-side-heading">
+                    <button
+                      v-for="option in DISPLAY_OPTIONS"
+                      :key="option.value"
+                      type="button"
+                      class="seg__btn seg__btn--sm"
+                      :class="{ 'seg__btn--active': activeDisplayMode === option.value }"
+                      :aria-pressed="activeDisplayMode === option.value"
+                      @click="onDisplayChange(option.value)"
+                    >
                       {{ option.label }}
                     </button>
                   </div>
                 </div>
-                <p class="card__meta">
-                  最近一手：<strong>{{ lastMoveLabel ?? '空盘尚未落子' }}</strong>
-                </p>
-              </template>
 
-              <div class="action-row">
-                <button type="button" class="btn" :disabled="!canUndo" @click="onUndo">
-                  撤销一手
-                </button>
                 <button
                   type="button"
-                  class="btn btn--danger"
-                  :disabled="!canClear"
-                  @click="requestClear"
+                  class="switch"
+                  role="switch"
+                  :aria-checked="showNumbers"
+                  aria-labelledby="numbers-side-label"
+                  @click="onToggleNumbers"
                 >
-                  清盘
+                  <span id="numbers-side-label" class="switch__label">🔢 显示手数 <kbd>N</kbd></span>
+                  <span class="switch__track" aria-hidden="true">
+                    <span class="switch__thumb"></span>
+                  </span>
                 </button>
               </div>
+            </section>
 
-              <button
-                type="button"
-                class="compare-cta"
-                title="锁定当前盘面与下一手颜色，对比 A/B 两手候选；不改动原历史"
-                @click="startComparison"
-              >
-                <span class="compare-cta__title">开启 A/B 同局面对比</span>
-                <span class="compare-cta__desc">锁定原盘各试一手，不污染历史</span>
-              </button>
-
-              <div v-if="confirmingClear" class="confirm">
-                <p class="confirm__text" role="alert">
-                  清空全部 {{ moveCount }} 手？此操作无法撤销。
-                </p>
-                <div class="confirm__actions">
-                  <button
-                    ref="confirmButton"
-                    type="button"
-                    class="btn btn--danger-solid"
-                    @click="confirmClear"
-                  >
-                    确认清盘
-                  </button>
-                  <button type="button" class="btn" @click="cancelClear">取消</button>
-                </div>
-              </div>
-            </template>
-          </template>
-        </section>
-
-        <!-- 3. 中国数子（仅规则对局模式出现） -->
-        <section v-if="isRule" class="card" aria-labelledby="score-panel-heading">
-          <h2 id="score-panel-heading" class="visually-hidden">中国数子</h2>
-          <AreaScorePanel
-            :phase="rulePhase"
-            :score="rule.score.value"
-            :estimate="rule.estimate.value"
-            :dead-count="rule.deadCount.value"
-            :captures="rule.captures.value"
-            @confirm="onConfirmScore"
-            @reopen="onReopenScore"
-          />
-        </section>
-
-        <!-- 4. 棋盘外观与图层设置：视觉化棋子材质卡片 + 势力层 + 手数 -->
-        <section class="card" aria-labelledby="appearance-heading">
-          <h2 id="appearance-heading" class="card__title">棋面与显示</h2>
-
-          <div class="field">
-            <span id="stone-style-heading" class="field__label">棋子质感</span>
-            <div class="stone-styles" role="group" aria-labelledby="stone-style-heading">
-              <button
-                v-for="option in STONE_STYLE_OPTIONS"
-                :key="option.value"
-                type="button"
-                class="style-chip"
-                :class="{ 'style-chip--active': stoneStyle === option.value }"
-                :aria-pressed="stoneStyle === option.value"
-                :title="option.description"
-                @click="onStoneStyleChange(option.value)"
-              >
-                <span class="style-chip__preview" aria-hidden="true">
-                  <span :class="`style-chip__stone style-chip__stone--${option.value}-b`"></span>
-                  <span :class="`style-chip__stone style-chip__stone--${option.value}-w`"></span>
-                </span>
-                <span class="style-chip__name">{{ option.label }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="field">
-            <span id="influence-side-heading" class="field__label">势力图层 <kbd>V</kbd></span>
-            <div class="seg" role="group" aria-labelledby="influence-side-heading">
-              <button
-                v-for="option in DISPLAY_OPTIONS"
-                :key="option.value"
-                type="button"
-                class="seg__btn seg__btn--sm"
-                :class="{ 'seg__btn--active': activeDisplayMode === option.value }"
-                :aria-pressed="activeDisplayMode === option.value"
-                @click="onDisplayChange(option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            :aria-checked="showNumbers"
-            aria-labelledby="numbers-side-label"
-            @click="onToggleNumbers"
-          >
-            <span id="numbers-side-label" class="switch__label">显示棋子手数 <kbd>N</kbd></span>
-            <span class="switch__track" aria-hidden="true">
-              <span class="switch__thumb"></span>
-            </span>
-          </button>
-        </section>
-
-        <!-- 5. 静态说明底注 -->
-        <p class="inspector__footnote">
-          纯前端本地计算 · 无账号、无上传、无 AI 应手 · 刷新不保留局面
-        </p>
-      </aside>
-    </main>
-    </template>
+            <!-- 5. 静态说明底注 -->
+            <p class="inspector__footnote">
+              纯前端本地计算 · 无账号、无上传、无 AI 应手 · 刷新不保留局面
+            </p>
+          </aside>
+        </main>
+      </div>
+    </Transition>
 
     <!-- 渐进式引导与图例抽屉：桌面右侧滑出 / 移动端覆盖层，不占日常侧栏高度 -->
     <div v-if="guideOpen" class="drawer-backdrop" @click.self="closeGuide">
@@ -998,6 +1125,31 @@ watch(boardMode, () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  opacity: 1;
+  transition: opacity 150ms var(--ease-standard);
+}
+
+.inspector.inspector--transitioning {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 工作区切换过渡动画：淡出 150ms + 淡入 150ms = 300ms */
+.workspace-fade-enter-active,
+.workspace-fade-leave-active {
+  transition: opacity 150ms var(--ease-standard);
+}
+
+.workspace-fade-enter-from,
+.workspace-fade-leave-to {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.workspace-fade-enter-to,
+.workspace-fade-leave-from {
+  opacity: 1;
+  visibility: visible;
 }
 
 .notice {
@@ -1024,8 +1176,23 @@ watch(boardMode, () => {
   font-weight: 600;
 }
 
+.notice--success {
+  border-color: var(--color-success-border);
+  border-left-color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success-strong);
+  font-weight: 600;
+}
+
+.notice__icon {
+  flex: none;
+  font-size: 14px;
+  line-height: 1;
+}
+
 .notice__text {
   min-width: 0;
+  flex: 1;
 }
 
 .notice__dismiss {
@@ -1040,6 +1207,7 @@ watch(boardMode, () => {
   font-size: 12px;
   cursor: pointer;
   opacity: 0.8;
+  transition: all var(--duration-fast) var(--ease-standard);
 }
 
 .notice__dismiss:hover {
@@ -1093,6 +1261,64 @@ watch(boardMode, () => {
 
 .card__meta strong {
   color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.card__desc {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.compare-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-info-soft);
+}
+
+.compare-entry__btn {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.compare-entry__btn:hover {
+  color: var(--color-info);
+}
+
+.compare-entry__icon {
+  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.compare-entry__text {
+  color: var(--color-info-text);
+  font-size: 13px;
+  font-weight: 650;
+  flex: 1;
+  text-align: left;
+}
+
+.compare-entry__hint {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-xs);
+  background: rgb(255 255 255 / 15%);
+  color: var(--color-info-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: 600;
 }
 
@@ -1321,8 +1547,32 @@ watch(boardMode, () => {
 }
 
 .compare-cta__desc {
+  display: flex;
+  gap: 4px;
+  align-items: center;
   color: var(--color-text-muted);
   font-size: 11.5px;
+}
+
+.compare-cta__desc kbd {
+  padding: 2px 5px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-inset);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.confirm-wrapper {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height var(--duration-normal) var(--ease-standard);
+}
+
+.confirm-wrapper--expanded {
+  max-height: 150px;
 }
 
 .confirm {
@@ -1340,6 +1590,7 @@ watch(boardMode, () => {
   font-size: 12.5px;
   font-weight: 550;
   line-height: 1.45;
+  margin: 0;
 }
 
 .confirm__actions {
@@ -1494,6 +1745,47 @@ watch(boardMode, () => {
   background: var(--color-accent-text);
 }
 
+
+/* 高级设置卡片：可折叠收缩动画 */
+.advanced__toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: none;
+}
+
+.advanced__toggle-icon {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+
+.advanced__item-count {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.advanced__body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  max-height: 500px;
+  overflow: hidden;
+  transition: max-height var(--duration-normal) var(--ease-standard);
+}
+
+.advanced__body--collapsed {
+  max-height: 0;
+}
 .inspector__footnote {
   padding: 2px 4px;
   color: var(--color-text-faint);
@@ -1631,4 +1923,8 @@ watch(boardMode, () => {
     scrollbar-color: var(--color-border-strong) transparent;
   }
 }
+.advanced__body--collapsed {
+  max-height: 0 !important;
+}
+
 </style>

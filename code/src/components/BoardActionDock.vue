@@ -160,10 +160,10 @@ const undoLabel = computed(() => (props.isComparing ? '清除本槽' : '撤销')
         class="dock__btn"
         :class="{ 'dock__btn--active': isComparing }"
         :aria-pressed="isComparing"
-        title="锁定当前局面，对比两手候选 (C)"
+        title="锁定当前局面，对比两手候选 (C 键)"
         @click="emit('toggleCompare')"
       >
-        {{ isComparing ? '退出 A/B' : 'A/B 试下' }}
+        {{ isComparing ? '退出 A/B' : '🔀 试下两步' }}
       </button>
     </div>
 

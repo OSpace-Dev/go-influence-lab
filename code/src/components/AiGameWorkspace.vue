@@ -75,12 +75,43 @@ const activeTitleDraft = shallowRef('');
 const activeTitleInputRef = useTemplateRef<HTMLInputElement>('activeTitleInputRef');
 
 const boardRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardRef');
+const backBtnRef = useTemplateRef<HTMLButtonElement>('backBtnRef');
+
 void nextTick(() => boardRef.value?.focusBoard());
 
 onBeforeUnmount(() => {
   ai.cancelPending();
   library.cancelPending();
 });
+
+defineExpose({
+  focusAiEntry,
+});
+
+function focusAiEntry(): void {
+  backBtnRef.value?.focus({ preventScroll: true });
+}
+
+// Esc 快捷键返回原工作区
+let keydownListener: ((evt: KeyboardEvent) => void) | null = null;
+
+watch(
+  () => null,
+  () => {
+    keydownListener = (evt: KeyboardEvent) => {
+      if (evt.key === 'Escape' && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
+        onExit();
+      }
+    };
+    document.addEventListener('keydown', keydownListener);
+    return () => {
+      if (keydownListener) {
+        document.removeEventListener('keydown', keydownListener);
+      }
+    };
+  },
+  { immediate: true }
+);
 
 const EMPTY_BOARD = createBoard([]);
 
@@ -719,18 +750,16 @@ watch(
     <!-- 独立人机顶栏：返回原工作区 + 本机多局存档状态 -->
     <header class="ai-topbar">
       <div class="ai-topbar__left">
-        <button type="button" class="back-btn" @click="onExit">
-          <svg class="back-btn__icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path
-              d="M10.5 3.5 6 8l4.5 4.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          <span>返回{{ returnLabel }}（保留原盘面）</span>
+        <button
+          ref="backBtnRef"
+          type="button"
+          class="back-btn"
+          title="返回原工作区（Esc 快捷键）"
+          @click="onExit"
+        >
+          <span class="back-btn__arrow">←</span>
+          <span class="back-btn__label">返回{{ returnLabel }}（保留原盘面）</span>
+          <span class="back-btn__shortcut">Esc</span>
         </button>
 
         <div class="ai-topbar__title-wrap">
@@ -1295,33 +1324,60 @@ watch(
 
 .back-btn {
   display: inline-flex;
-  gap: 6px;
+  gap: 7px;
   align-items: center;
-  min-height: 36px;
-  padding: 6px 12px;
-  border: 1px solid var(--color-border-strong);
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 2px solid var(--color-accent);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-elevated);
-  color: var(--color-text);
-  font-size: 12.5px;
-  font-weight: 600;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 13px;
+  font-weight: 650;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .back-btn:hover {
-  border-color: var(--color-accent-border);
-  background: var(--color-surface-hover);
-  color: var(--color-accent-strong);
+  border-color: var(--color-accent-strong);
+  background: rgb(224 166 75 / 20%);
+  color: var(--color-text);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
 }
 
-.back-btn__icon {
-  width: 15px;
-  height: 15px;
+.back-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.back-btn__arrow {
   flex: none;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.back-btn__label {
+  min-width: 0;
+  flex: 1;
+}
+
+.back-btn__shortcut {
+  flex: none;
+  min-width: 32px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-xs);
+  background: rgb(255 255 255 / 20%);
+  color: var(--color-accent-strong);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
 }
 
 .ai-topbar__title-wrap {

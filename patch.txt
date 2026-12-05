@@ -1,0 +1,13 @@
+watch(
+  () => overlayWorkspaceOpen.value,
+  (isOpen) => {
+    if (!isOpen) {
+      const stored = localStorage.getItem('advancedSettings.collapsed');
+      if (stored !== null) {
+        advancedSettingsCollapsed.value = stored === 'true';
+      }
+    }
+  },
+  { immediate: true },
+);
+
