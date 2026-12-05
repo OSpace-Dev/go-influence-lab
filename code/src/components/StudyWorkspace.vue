@@ -20,7 +20,7 @@
  * - 试下期间主线导航停用，避免静默丢掉本地变化。
  */
 
-import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
 
 import ForceBalancePanel from './ForceBalancePanel.vue';
 import GoBoard from './GoBoard.vue';
@@ -38,13 +38,25 @@ import { formatProgressAnnouncement, formatProgressLabel } from '../ui/trialPres
 const props = defineProps<{
   fitHeight: boolean;
   stoneStyle: StoneStyle;
-  /** 返回按钮上的上下文标签（例如「自由试摆」「黑白轮流」「规则对局」）。 */
+  /** 返回按钮上的上下文标签（例如「自由试摆」「黑白轮流」「规则对局」「主界面」）。 */
   returnLabel: string;
+  /** 返回按钮的去向：从主工作区进入时回原模式，从主界面进入时回主界面。 */
+  returnTarget: 'home' | 'workspace';
 }>();
 
 const emit = defineEmits<{
   exit: [];
+  /** 直接返回主界面（从主工作区进入研习时提供，避免先退回再进主界面）。 */
+  home: [];
 }>();
+
+/** 返回按钮提示文案随去向变化。 */
+const backTitle =
+  props.returnTarget === 'home' ? '返回主界面（Esc 快捷键）' : '返回原工作区（Esc 快捷键）';
+
+/** 从主界面直接进来时只需「返回主界面」，无需解释盘面保留。 */
+const backLabel =
+  props.returnTarget === 'home' ? '返回主界面' : `返回${props.returnLabel}（保留原盘面）`;
 
 const study = useStudySession();
 const sgf = useSgfImportSession();
@@ -72,7 +84,12 @@ function focusStudyEntry(): void {
   backBtnRef.value?.focus({ preventScroll: true });
 }
 
-void nextTick(() => focusBoard());
+/**
+ * 进入焦点：在 `onMounted` 里聚焦棋盘。
+ * 本组件处在 `Transition mode="out-in"` 内，`setup` 期的 `nextTick` 仍处于离场动画中、
+ * 棋盘 SVG 尚未进 DOM，那时 `focus()` 只会把焦点留在 `body`。
+ */
+onMounted(() => focusBoard());
 
 defineExpose({
   focusStudyEntry,
@@ -475,11 +492,11 @@ watch(
           ref="backBtnRef"
           type="button"
           class="back-btn"
-          title="返回原工作区（Esc 快捷键）"
+          :title="backTitle"
           @click="emit('exit')"
         >
           <span class="back-btn__arrow">←</span>
-          <span class="back-btn__label">返回{{ returnLabel }}（保留原盘面）</span>
+          <span class="back-btn__label">{{ backLabel }}</span>
           <span class="back-btn__shortcut">Esc</span>
         </button>
 
@@ -495,10 +512,41 @@ watch(
         </div>
       </div>
 
-      <span class="study-disclaimer-pill">
-        <span class="study-disclaimer-pill__dot" aria-hidden="true"></span>
-        非 AI 复盘 · 势力示意非地盘、非胜率、非棋手判断
-      </span>
+      <div class="study-topbar__right">
+        <!-- 从主工作区进入时，这里再给一个直达主界面的入口；回主界面时研习进度由 App 保留 -->
+        <button
+          v-if="returnTarget === 'workspace'"
+          type="button"
+          class="home-btn"
+          title="返回主界面（保留当前盘面与研习入口）"
+          @click="emit('home')"
+        >
+          <svg class="home-btn__icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M3 8.5 9 3.3l6 5.2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M4.8 7.9v6.8h8.4V7.9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>主界面</span>
+        </button>
+
+        <span class="study-disclaimer-pill">
+          <span class="study-disclaimer-pill__dot" aria-hidden="true"></span>
+          非 AI 复盘 · 势力示意非地盘、非胜率、非棋手判断
+        </span>
+      </div>
     </header>
 
     <main class="study-workspace">
@@ -770,6 +818,14 @@ watch(
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+}
+
+.study-topbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .back-btn {

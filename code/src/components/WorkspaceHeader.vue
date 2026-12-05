@@ -22,6 +22,8 @@ const emit = defineEmits<{
   toggleGuide: [];
   openStudy: [];
   openAi: [];
+  /** 返回主界面：主工作区（含其盘面与模式）原样保留，随时可再进来。 */
+  openHome: [];
 }>();
 
 const MODE_OPTIONS = [
@@ -94,6 +96,33 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
         <p class="topbar__mode-desc">{{ modeSummary }}</p>
       </div>
     </div>
+
+    <button
+      type="button"
+      class="home-btn topbar__home"
+      title="返回主界面（保留当前盘面与模式）"
+      @click="emit('openHome')"
+    >
+      <svg class="home-btn__icon" viewBox="0 0 18 18" aria-hidden="true">
+        <path
+          d="M3 8.5 9 3.3l6 5.2"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M4.8 7.9v6.8h8.4V7.9"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span class="home-btn__label">主界面</span>
+    </button>
 
     <nav class="topbar__modes" aria-label="工作模式">
       <div class="mode-switch" role="group" aria-label="切换模式">
@@ -272,6 +301,13 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  flex: 1;
+}
+
+/* 品牌列右端的「主界面」入口：不挤占已被放满的右侧工具组 */
+.topbar__home {
+  flex: none;
+  margin-left: auto;
 }
 
 .topbar__title-row {
@@ -562,6 +598,67 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
   .mode-switch__btn {
     min-height: 40px;
     padding: 6px 8px;
+  }
+}
+
+/*
+ * 桌面一屏工作区的紧凑顶栏。
+ *
+ * 在这个布局里棋盘高度 = 视口高 − 顶栏 − 操控条 − 提示槽 − 棋盘读数条，
+ * 顶栏每省下 10px 就直接换成棋盘 10px 边长，所以这里尽量收紧：
+ * - 只减留白与字号，**不减少任何入口**（四个工作区入口、模式切换、图例都在）；
+ * - 行为最明确的重复文案省略：标题下的模式摘要、模式按钮的副标题（同一信息在
+ *   操控条与棋盘读数条已经常驻）；免责说明（势力示意 / 非胜率 / 不判死活）保留。
+ * 阈值与 `App.vue`、`useFitViewport` 保持一致（961px / 620px）。
+ */
+@media (min-width: 961px) and (min-height: 620px) {
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 6px 12px;
+    gap: 6px 12px;
+  }
+
+  .topbar__right {
+    margin-inline-start: auto;
+  }
+
+  .topbar__mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+  }
+
+  .topbar__mode-desc {
+    display: none;
+  }
+
+  .mode-switch {
+    padding: 2px;
+  }
+
+  .mode-switch__btn {
+    gap: 0;
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  .mode-switch__caption {
+    display: none;
+  }
+
+  .home-btn,
+  .ai-trigger,
+  .study-trigger,
+  .guide-trigger {
+    min-height: 32px;
+    padding: 4px 9px;
+  }
+
+  .disclaimer-pill {
+    padding: 3px 8px;
+    font-size: 11px;
   }
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * A/B 试下控制面板：取代活跃期的试摆操作，允许快速对比同一局面的两手候选。
+ * 比较两个落点面板：取代活跃期的试摆操作，允许快速比较同一局面、同一手颜色的两个候选落点。
  *
  * 只呈现比较状态并向上抛意图：槽位切换、清除当前槽、退出比较。
  */
@@ -71,8 +71,8 @@ onMounted(() => {
   <div class="compare">
     <div class="compare__head">
       <div class="compare__title-wrap">
-        <span class="compare__badge">对比中</span>
-        <p class="compare__title">A/B 试下</p>
+        <span class="compare__badge">比较中</span>
+        <p class="compare__title">比较两个落点</p>
       </div>
       <button type="button" class="compare__exit" @click="emit('exit')">
         回到原盘 <kbd>Esc</kbd>
@@ -84,7 +84,7 @@ onMounted(() => {
       <span class="compare__lock-text">{{ lockText }}</span>
     </div>
 
-    <div class="compare__slots" role="group" aria-label="选择试下方案">
+    <div class="compare__slots" role="group" aria-label="选择比较方案">
       <button
         v-for="slot in slots"
         :key="slot.key"
@@ -96,7 +96,7 @@ onMounted(() => {
           'compare__slot--filled': slot.filled,
         }"
         :aria-pressed="slot.active"
-        :aria-label="`试法 ${slot.shortKey}，${slot.coordinate}`"
+        :aria-label="`方案 ${slot.shortKey}，${slot.coordinate}`"
         @click="emit('select', slot.key)"
       >
         <span class="compare__slot-top">

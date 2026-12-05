@@ -11,7 +11,7 @@
  * - 离开工作区或切换棋局时立即中止在途请求并清空待写队列，防止串写。
  */
 
-import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
 
 import type { GameFilter, GameRecord } from '../api/gamesClient';
 import type { AiLevel } from '../api/katagoClient';
@@ -45,13 +45,25 @@ import GoBoard from './GoBoard.vue';
 const props = defineProps<{
   fitHeight: boolean;
   stoneStyle: StoneStyle;
-  /** 返回按钮上的上下文标签（例如「自由试摆」「黑白轮流」「规则对局」）。 */
+  /** 返回按钮上的上下文标签（例如「自由试摆」「黑白轮流」「规则对局」「主界面」）。 */
   returnLabel: string;
+  /** 返回按钮的去向：从主工作区进入时回原模式，从主界面进入时回主界面。 */
+  returnTarget: 'home' | 'workspace';
 }>();
 
 const emit = defineEmits<{
   exit: [];
+  /** 直接返回主界面（从主工作区进入人机时提供）；棋局已写入本机棋局库，重进可继续上局。 */
+  home: [];
 }>();
+
+/** 返回按钮提示文案随去向变化。 */
+const backTitle =
+  props.returnTarget === 'home' ? '返回主界面（Esc 快捷键）' : '返回原工作区（Esc 快捷键）';
+
+/** 从主界面直接进来时只需「返回主界面」；棋局已落库，盘面不会丢。 */
+const backLabel =
+  props.returnTarget === 'home' ? '返回主界面' : `返回${props.returnLabel}（保留原盘面）`;
 
 const library = useGameLibrary();
 
@@ -77,7 +89,12 @@ const activeTitleInputRef = useTemplateRef<HTMLInputElement>('activeTitleInputRe
 const boardRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardRef');
 const backBtnRef = useTemplateRef<HTMLButtonElement>('backBtnRef');
 
-void nextTick(() => boardRef.value?.focusBoard());
+/**
+ * 进入焦点：在 `onMounted` 里聚焦棋盘。
+ * 本组件处在 `Transition mode="out-in"` 内，在 `setup` 期用 `nextTick` 时棋盘 SVG
+ * 还没进 DOM，`focus()` 会把焦点留在 `body`；只在首屏自动聚焦一次，不动用户后续选择。
+ */
+onMounted(() => boardRef.value?.focusBoard());
 
 onBeforeUnmount(() => {
   ai.cancelPending();
@@ -754,11 +771,11 @@ watch(
           ref="backBtnRef"
           type="button"
           class="back-btn"
-          title="返回原工作区（Esc 快捷键）"
+          :title="backTitle"
           @click="onExit"
         >
           <span class="back-btn__arrow">←</span>
-          <span class="back-btn__label">返回{{ returnLabel }}（保留原盘面）</span>
+          <span class="back-btn__label">{{ backLabel }}</span>
           <span class="back-btn__shortcut">Esc</span>
         </button>
 
@@ -768,10 +785,41 @@ watch(
         </div>
       </div>
 
-      <span class="save-pill" :class="`save-pill--${saveBadge.tone}`" role="status">
-        <span class="save-pill__dot" aria-hidden="true"></span>
-        {{ saveBadge.text }}
-      </span>
+      <div class="ai-topbar__right">
+        <!-- 从主工作区进入时额外给一个直达主界面入口；棋局已落库，回主界面后可继续上局 -->
+        <button
+          v-if="returnTarget === 'workspace'"
+          type="button"
+          class="home-btn"
+          title="返回主界面（当前棋局已存入本机棋局库，可继续上局）"
+          @click="emit('home')"
+        >
+          <svg class="home-btn__icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M3 8.5 9 3.3l6 5.2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M4.8 7.9v6.8h8.4V7.9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>主界面</span>
+        </button>
+
+        <span class="save-pill" :class="`save-pill--${saveBadge.tone}`" role="status">
+          <span class="save-pill__dot" aria-hidden="true"></span>
+          {{ saveBadge.text }}
+        </span>
+      </div>
     </header>
 
     <main class="ai-workspace">
@@ -1320,6 +1368,14 @@ watch(
   flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+}
+
+.ai-topbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .back-btn {

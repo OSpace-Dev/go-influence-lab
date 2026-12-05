@@ -1170,6 +1170,46 @@ defineExpose({ focusBoard });
 }
 
 /* 棋盘底部状态条：坐标读数 + 上下文操作提示 + 紧凑缩放 */
+/*
+ * 一屏工作区（`fitHeight`）下的紧凑读数条：
+ * 提示文案随模式变化时长度不同，若允许换行，条高就会跳、棋盘跟着重新适配，
+ * 交叉点位置也跟着移。这里固定成单行（超长省略），条高与棋盘尺寸都恒定；
+ * 完整文案仍通过棋盘自己的 aria-label 与提示条 aria-live 播报。
+ */
+.board-panel--fit-height {
+  gap: 6px;
+}
+
+.board-panel--fit-height .board-bar {
+  gap: 4px 10px;
+  padding: 2px 10px;
+}
+
+.board-panel--fit-height .board-bar__status {
+  flex-wrap: nowrap;
+}
+
+.board-panel--fit-height .board-bar__coord {
+  flex: none;
+}
+
+.board-panel--fit-height .board-bar__hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-panel--fit-height .zoom {
+  flex: none;
+}
+
+.board-panel--fit-height .zoom__button {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 5px;
+}
+
 .board-bar {
   display: flex;
   flex-wrap: wrap;

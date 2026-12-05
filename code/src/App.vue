@@ -16,6 +16,7 @@ import BoardActionDock from './components/BoardActionDock.vue';
 import BoardLegend from './components/BoardLegend.vue';
 import ForceBalancePanel from './components/ForceBalancePanel.vue';
 import GoBoard from './components/GoBoard.vue';
+import HomeScreen from './components/HomeScreen.vue';
 import MoveComparisonPanel from './components/MoveComparisonPanel.vue';
 import RuleControls from './components/RuleControls.vue';
 import StudyWorkspace from './components/StudyWorkspace.vue';
@@ -25,6 +26,7 @@ import { useGameSession } from './composables/useGameSession';
 import { useMoveComparison } from './composables/useMoveComparison';
 import { useRuleGame, type RuleOutcome } from './composables/useRuleGame';
 import { useWorkspaceShortcuts } from './composables/useWorkspaceShortcuts';
+import { homeEntryForMode, resolveHomeEntry, type HomeEntryId } from './ui/homeNavigation';
 import { summarizeInfluence } from './ui/influenceSummary';
 import type { Color } from './domain/board';
 import { createBoard, formatCoordinate } from './domain/board';
@@ -78,6 +80,139 @@ const studyOpen = shallowRef(false);
 const aiOpen = shallowRef(false);
 const overlayWorkspaceOpen = computed(() => studyOpen.value || aiOpen.value);
 
+/** 首屏先选任务；试摆和双人对局的会话由 App 持有，返回主界面不会清盘。 */
+const homeOpen = shallowRef(true);
+
+/**
+ * 研习 / 人机工作区是从哪里进去的：
+ * - `workspace`：主工作区顶栏入口进去的，返回按钮回原模式（既有语义不变）。
+ * - `home`：从主界面进去的，返回按钮回主界面，避免出现「研习 → 试摆 → 主界面」的多余一跳。
+ */
+const overlayEntry = shallowRef<'workspace' | 'home'>('workspace');
+
+/**
+ * 试摆最近用过的子模式（自由摆子 / 黑白轮流）。
+ * 主界面的「试摆」入口据此回到上次的摆子方式，而不是每次都重置成自由摆子；
+ * 盘面本身由 `useGameSession` 持有，换层不重建，因此原样保留。
+ */
+const lastTrialMode = shallowRef<Exclude<WorkspaceMode, 'rule'>>('free');
+
+const homeRef = useTemplateRef<InstanceType<typeof HomeScreen>>('homeRef');
+const headerRef = useTemplateRef<InstanceType<typeof WorkspaceHeader>>('headerRef');
+
+/**
+ * 待落实的焦点位置。
+ *
+ * `Transition mode="out-in"` 会等离场动画放完再挂载新一层，所以 `nextTick` 时目标元素
+ * 还没进 DOM——在那里调 `focus()` 会把焦点留在 `body`。这里只登记意图，
+ * 由模板上的 `@after-enter` 在进入完成后统一兑现。
+ */
+type PendingFocus =
+  | Readonly<{ target: 'home'; entry: HomeEntryId }>
+  | Readonly<{ target: 'header'; trigger: 'study' | 'ai' }>
+  | Readonly<{ target: 'board' }>;
+
+const pendingFocus = shallowRef<PendingFocus | null>(null);
+
+const boardComponentRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardComponentRef');
+
+/** 顶栏那套 200ms 检视栏淡出的定时器：离开主工作区时必须取消，否则会在错误的层上改状态。 */
+let modeSwitchTimer: number | null = null;
+
+function cancelModeSwitch(): void {
+  if (modeSwitchTimer !== null) {
+    window.clearTimeout(modeSwitchTimer);
+    modeSwitchTimer = null;
+  }
+  inspectorTransitioning.value = false;
+}
+
+/** 工作区切换动画结束（新一层已挂载）——此时 `focus()` 才落在真实元素上。 */
+function onWorkspaceEntered(): void {
+  const pending = pendingFocus.value;
+  if (pending === null) {
+    return;
+  }
+  pendingFocus.value = null;
+  if (pending.target === 'home') {
+    homeRef.value?.focusEntry(pending.entry);
+    return;
+  }
+  if (pending.target === 'board') {
+    // 从主界面进入主工作区：首页卡片已卸载，把焦点交给棋盘而不是落在 body。
+    boardComponentRef.value?.focusBoard();
+    return;
+  }
+  if (pending.trigger === 'study') {
+    headerRef.value?.focusStudyTrigger();
+    return;
+  }
+  headerRef.value?.focusAiTrigger();
+}
+
+/** 退出当前工作区，待首页挂载后将焦点交还给来源入口。 */
+function returnToHome(focusTarget: HomeEntryId): void {
+  guideOpen.value = false;
+  confirmingClear.value = false;
+  cancelModeSwitch();
+  studyOpen.value = false;
+  aiOpen.value = false;
+  homeOpen.value = true;
+  pendingFocus.value = { target: 'home', entry: focusTarget };
+}
+
+function openHomeFromWorkspace(): void {
+  returnToHome(homeEntryForMode(boardMode.value));
+}
+
+function openHomeFromOverlay(): void {
+  returnToHome(studyOpen.value ? 'study' : 'ai');
+}
+
+/**
+ * 直接切模式（主界面入口用）：不走顶栏那套 200ms 检视栏淡出与「切换成功」提示，
+ * 因为整层刚刚挂载，没有需要过渡的旧检视栏。盘面与会话状态原地保留。
+ */
+function applyWorkspaceMode(next: WorkspaceMode): void {
+  if (next === boardMode.value) {
+    return;
+  }
+  if (next === 'rule') {
+    exitComparison();
+  }
+  boardMode.value = next;
+  if (next !== 'rule') {
+    setMode(next);
+    lastTrialMode.value = next;
+  }
+  confirmingClear.value = false;
+}
+
+/** 主界面四个入口：只换层，不新建会话，也不发任何请求。 */
+function selectHomeEntry(entry: HomeEntryId): void {
+  const destination = resolveHomeEntry(entry, lastTrialMode.value);
+  guideOpen.value = false;
+  confirmingClear.value = false;
+  cancelModeSwitch();
+  clearNotice();
+  homeOpen.value = false;
+
+  if (destination.layer === 'workspace') {
+    studyOpen.value = false;
+    aiOpen.value = false;
+    applyWorkspaceMode(destination.mode);
+    pendingFocus.value = { target: 'board' };
+    return;
+  }
+
+  overlayEntry.value = 'home';
+  if (destination.layer === 'study') {
+    openStudy();
+    return;
+  }
+  openAi();
+}
+
 const returnModeLabel = computed(() => {
   if (boardMode.value === 'rule') {
     return '规则对局';
@@ -87,6 +222,11 @@ const returnModeLabel = computed(() => {
   }
   return '自由试摆';
 });
+
+/** 研习 / 人机顶栏上返回按钮的目的地与文案：从主界面进出时不误称为「返回试摆」。 */
+const overlayReturnLabel = computed(() =>
+  overlayEntry.value === 'home' ? '主界面' : returnModeLabel.value,
+);
 
 function openStudy(): void {
   guideOpen.value = false;
@@ -102,17 +242,33 @@ function openAi(): void {
   aiOpen.value = true;
 }
 
-/** 顶栏只在主工作区存在，返回后再把焦点交回对应入口按钮。 */
-const headerRef = useTemplateRef<InstanceType<typeof WorkspaceHeader>>('headerRef');
+/** 主工作区顶栏入口：从顶栏进入时，返回语义保持「回原工作区」。 */
+function openStudyFromWorkspace(): void {
+  overlayEntry.value = 'workspace';
+  openStudy();
+}
+
+function openAiFromWorkspace(): void {
+  overlayEntry.value = 'workspace';
+  openAi();
+}
 
 function exitStudy(): void {
+  if (overlayEntry.value === 'home') {
+    returnToHome('study');
+    return;
+  }
   studyOpen.value = false;
-  void nextTick(() => headerRef.value?.focusStudyTrigger());
+  pendingFocus.value = { target: 'header', trigger: 'study' };
 }
 
 function exitAi(): void {
+  if (overlayEntry.value === 'home') {
+    returnToHome('ai');
+    return;
+  }
   aiOpen.value = false;
-  void nextTick(() => headerRef.value?.focusAiTrigger());
+  pendingFocus.value = { target: 'header', trigger: 'ai' };
 }
 
 const fitViewport = useFitViewport();
@@ -197,17 +353,6 @@ const STONE_STYLE_OPTIONS = STONE_STYLES.map((style) => ({
   label: style.label,
   description: style.description,
 }));
-
-const COLOR_OPTIONS = [
-  { value: 'black', label: '黑子' },
-  { value: 'white', label: '白子' },
-] as const satisfies readonly { value: Color; label: string }[];
-
-const DISPLAY_OPTIONS = [
-  { value: 'full', label: '全盘势力' },
-  { value: 'delta', label: '仅本手变化' },
-  { value: 'hidden', label: '隐藏' },
-] as const satisfies readonly { value: DisplayMode; label: string }[];
 
 const EMPTY_BOARD = createBoard([]);
 const EMPTY_DEAD: ReadonlySet<number> = new Set<number>();
@@ -302,7 +447,7 @@ const turnNotice = computed(() => (isAlternate.value ? `轮到${colorShortLabel.
 
 const boardHint = computed(() => {
   if (isComparing.value) {
-    return 'A/B 试下：点空点放置或替换当前槽候选，右键清除本槽，按 A / B 切换方案。';
+    return '比较两个落点：点空点放置或替换当前槽候选，右键清除本槽，按 A / B 切换方案。';
   }
   if (markDead.value) {
     return '数子阶段：点击棋子按整块标记或取消死子，完成后在右侧确认计分。';
@@ -318,7 +463,7 @@ const boardHint = computed(() => {
 
 const boardAriaHint = computed(() =>
   isComparing.value
-    ? 'A/B 试下：用方向键移动焦点，Enter 或空格放置当前槽候选，右键清除本槽。'
+    ? '比较两个落点：用方向键移动焦点，Enter 或空格放置当前槽候选，右键清除本槽。'
     : markDead.value
       ? '数子阶段：用方向键移动焦点，Enter 或空格切换该棋子整块死子；右键撤销上一手。'
       : isAlternate.value
@@ -522,13 +667,17 @@ function onModeChange(next: WorkspaceMode): void {
   if (next === boardMode.value) {
     return;
   }
+  cancelModeSwitch();
   exitComparison();
   // 开始过渡：右侧栏淡出
   inspectorTransitioning.value = true;
-  setTimeout(() => {
+  modeSwitchTimer = window.setTimeout(() => {
+    modeSwitchTimer = null;
     boardMode.value = next;
     if (next !== 'rule') {
       setMode(next);
+      // 记住试摆用的子模式：从主界面点「试摆」要回到上次的摆子方式。
+      lastTrialMode.value = next;
     }
     clearNotice();
     confirmingClear.value = false;
@@ -595,7 +744,8 @@ function closeGuide(): void {
 }
 
 useWorkspaceShortcuts({
-  enabled: () => !overlayWorkspaceOpen.value,
+  // 主界面与研习 / 人机工作区都不接收棋盘快捷键：首屏不拦截、不误触。
+  enabled: () => !overlayWorkspaceOpen.value && !homeOpen.value,
   undo: onUndo,
   toggleColor: () => {
     if (boardMode.value === 'free' && !isComparing.value) {
@@ -660,18 +810,23 @@ watch(boardMode, () => {
 </script>
 
 <template>
-  <div class="studio" :class="{ 'studio--study': overlayWorkspaceOpen }">
-    <a class="studio__skip" href="#board-region">跳到棋盘</a>
+  <div class="studio">
+    <a v-if="!homeOpen" class="studio__skip" href="#board-region">跳到棋盘</a>
 
-    <Transition name="workspace-fade" mode="out-in">
+    <Transition name="workspace-fade" mode="out-in" @after-enter="onWorkspaceEntered">
+      <!-- 主界面首屏：无棋盘、无会话、无请求，只有四个工作区入口 -->
+      <HomeScreen v-if="homeOpen" ref="homeRef" key="home" @select="selectHomeEntry" />
+
       <!-- 研习工作区 -->
       <StudyWorkspace
-        v-if="studyOpen"
+        v-else-if="studyOpen"
         key="study"
         :fit-height="fitViewport"
         :stone-style="stoneStyle"
-        :return-label="returnModeLabel"
+        :return-label="overlayReturnLabel"
+        :return-target="overlayEntry"
         @exit="exitStudy"
+        @home="openHomeFromOverlay"
       />
 
       <!-- 人机对局工作区 -->
@@ -680,8 +835,10 @@ watch(boardMode, () => {
         key="ai"
         :fit-height="fitViewport"
         :stone-style="stoneStyle"
-        :return-label="returnModeLabel"
+        :return-label="overlayReturnLabel"
+        :return-target="overlayEntry"
         @exit="exitAi"
+        @home="openHomeFromOverlay"
       />
 
       <!-- 主工作区（自由试摆 / 黑白轮流 / 规则对局） -->
@@ -694,8 +851,9 @@ watch(boardMode, () => {
           :ai-active="aiOpen"
           @update:mode="onModeChange"
           @toggle-guide="toggleGuide"
-          @open-study="openStudy"
-          @open-ai="openAi"
+          @open-study="openStudyFromWorkspace"
+          @open-ai="openAiFromWorkspace"
+          @open-home="openHomeFromWorkspace"
         />
 
         <main class="workspace">
@@ -745,6 +903,7 @@ watch(boardMode, () => {
 
             <div class="stage__board">
               <GoBoard
+                ref="boardComponentRef"
                 :board="activeBoard"
                 :influence="activeInfluence"
                 :move-delta="activeMoveDelta"
@@ -782,24 +941,11 @@ watch(boardMode, () => {
             <section class="card" aria-labelledby="task-heading">
               <div class="card__head">
                 <h2 id="task-heading" class="card__title">
-                  {{ isRule ? '规则对局进程' : isComparing ? '对比沙盒' : isAlternate ? '黑白轮流进程' : '自由试摆控制' }}
+                  {{ isRule ? '规则对局进程' : isComparing ? '比较两个落点' : isAlternate ? '黑白轮流进程' : '自由试摆进程' }}
                 </h2>
                 <span v-if="!isRule && !isComparing" class="card__badge">
                   {{ moveCount }} 手
                 </span>
-              </div>
-
-              <!-- A/B 对比快速入口：在自由/轮流模式下始终突出显示 -->
-              <div v-if="!isRule && !isComparing" class="compare-entry">
-                <button
-                  type="button"
-                  class="compare-entry__btn"
-                  @click="startComparison"
-                >
-                  <span class="compare-entry__icon">🔀</span>
-                  <span class="compare-entry__text">试下两步</span>
-                  <span class="compare-entry__hint"><kbd>C</kbd></span>
-                </button>
               </div>
 
               <RuleControls
@@ -833,13 +979,16 @@ watch(boardMode, () => {
                 />
 
                 <template v-else>
-                  <div v-if="isAlternate" class="status-banner">
+                  <!-- 状态读数：换色/撤销/A-B/图层/手数已并入棋盘上方快捷条，卡内只留本局状态 -->
+                  <div class="status-banner">
                     <span
                       class="stone-dot"
                       :class="`stone-dot--${currentColor}`"
                       aria-hidden="true"
                     ></span>
-                    <span class="status-banner__main">{{ turnNotice }}</span>
+                    <span class="status-banner__main">
+                      {{ isAlternate ? turnNotice : `当前执子：${colorShortLabel}` }}
+                    </span>
                     <span class="status-banner__sub">
                       最近 {{ lastMoveLabel ?? '未落子' }}
                     </span>
@@ -856,37 +1005,11 @@ watch(boardMode, () => {
                     </div>
                   </div>
 
-                  <template v-else>
-                    <div class="color-picker">
-                      <span id="color-heading" class="field__label">当前执子 <kbd>X</kbd></span>
-                      <div class="seg" role="group" aria-labelledby="color-heading">
-                        <button
-                          v-for="option in COLOR_OPTIONS"
-                          :key="option.value"
-                          type="button"
-                          class="seg__btn"
-                          :class="{ 'seg__btn--active': currentColor === option.value }"
-                          :aria-pressed="currentColor === option.value"
-                          @click="onColorChange(option.value)"
-                        >
-                          <span
-                            class="stone-dot"
-                            :class="`stone-dot--${option.value}`"
-                            aria-hidden="true"
-                          ></span>
-                          {{ option.label }}
-                        </button>
-                      </div>
-                    </div>
-                    <p class="card__meta">
-                      最近一手：<strong>{{ lastMoveLabel ?? '空盘尚未落子' }}</strong>
-                    </p>
-                  </template>
+                  <p class="card__meta">
+                    换色、撤销、比较两个落点、势力图层与手数都在棋盘上方快捷条。
+                  </p>
 
                   <div class="action-row">
-                    <button type="button" class="btn" :disabled="!canUndo" @click="onUndo">
-                      撤销一手
-                    </button>
                     <button
                       type="button"
                       class="btn btn--danger"
@@ -915,22 +1038,16 @@ watch(boardMode, () => {
                       </div>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    class="compare-cta"
-                    title="锁定当前盘面与下一手颜色，对比 A/B 两手候选；按 C 键快速切换"
-                    @click="startComparison"
-                  >
-                    <span class="compare-cta__title">🔀 试下两步</span>
-                    <span class="compare-cta__desc">锁定当前盘面，对比黑白两手候选 <kbd>C</kbd></span>
-                  </button>
                 </template>
               </template>
             </section>
 
-            <!-- 3. 中国数子（仅规则对局模式出现） -->
-            <section v-if="isRule && rule.phase.value === 'finished'" class="card" aria-labelledby="score-panel-heading">
+            <!-- 3. 中国数子（规则对局：标死与确认后都常驻，确认后的结果与返回修改入口不卸载） -->
+            <section
+              v-if="isRule && rule.phase.value !== 'playing'"
+              class="card"
+              aria-labelledby="score-panel-heading"
+            >
               <h2 id="score-panel-heading" class="visually-hidden">中国数子</h2>
               <AreaScorePanel
                 :phase="rulePhase"
@@ -943,7 +1060,7 @@ watch(boardMode, () => {
               />
             </section>
 
-            <!-- 4. 高级设置（可折叠，默认折叠） -->
+            <!-- 4. 棋面样式（可折叠，默认折叠；势力图层与手数已并入棋盘上方快捷条） -->
             <section class="card" aria-labelledby="advanced-heading">
               <div class="card__head">
                 <button
@@ -954,16 +1071,15 @@ watch(boardMode, () => {
                   @click="toggleAdvancedSettings"
                 >
                   <span class="advanced__toggle-icon">{{ advancedSettingsCollapsed ? '▶' : '▼' }}</span>
-                  <h2 id="advanced-heading" class="card__title">高级设置</h2>
-                  <span class="advanced__item-count">(3 项)</span>
+                  <h2 id="advanced-heading" class="card__title">棋面样式</h2>
+                  <span class="advanced__item-count">(1 项)</span>
                 </button>
               </div>
               <p v-if="!advancedSettingsCollapsed" class="card__desc">
-                调整棋子质感、势力图层显示与手数标记，细化棋盘呈现。
+                棋子质感同时应用到棋盘、图例与比较候选；势力图层与手数在棋盘上方快捷条切换。
               </p>
 
               <div
-                v-if="true"
                 id="advanced-body"
                 :class="{ 'advanced__body--collapsed': advancedSettingsCollapsed }"
                 class="advanced__body"
@@ -989,37 +1105,6 @@ watch(boardMode, () => {
                     </button>
                   </div>
                 </div>
-
-                <div class="field">
-                  <span id="influence-side-heading" class="field__label">势力图层 <kbd>V</kbd></span>
-                  <div class="seg" role="group" aria-labelledby="influence-side-heading">
-                    <button
-                      v-for="option in DISPLAY_OPTIONS"
-                      :key="option.value"
-                      type="button"
-                      class="seg__btn seg__btn--sm"
-                      :class="{ 'seg__btn--active': activeDisplayMode === option.value }"
-                      :aria-pressed="activeDisplayMode === option.value"
-                      @click="onDisplayChange(option.value)"
-                    >
-                      {{ option.label }}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  class="switch"
-                  role="switch"
-                  :aria-checked="showNumbers"
-                  aria-labelledby="numbers-side-label"
-                  @click="onToggleNumbers"
-                >
-                  <span id="numbers-side-label" class="switch__label">🔢 显示手数 <kbd>N</kbd></span>
-                  <span class="switch__track" aria-hidden="true">
-                    <span class="switch__thumb"></span>
-                  </span>
-                </button>
               </div>
             </section>
 
@@ -1033,8 +1118,7 @@ watch(boardMode, () => {
     </Transition>
 
     <!-- 渐进式引导与图例抽屉：桌面右侧滑出 / 移动端覆盖层，不占日常侧栏高度 -->
-    <div v-if="guideOpen" class="drawer-backdrop" @click.self="closeGuide">
-      <aside
+    <div v-if="guideOpen" class="drawer-backdrop" @click.self="closeGuide">      <aside
         id="workspace-guide-drawer"
         class="drawer"
         role="dialog"
@@ -1077,6 +1161,11 @@ watch(boardMode, () => {
   max-width: 1440px;
   margin: 0 auto;
   padding: 14px 18px 24px;
+  /* 一屏工作区的提示槽高度：单行紧凑提示条（12px 字号 / 1.45 行高 + 内边距 + 边框，
+     且能容下 20px 的关闭按钮，两者取大后正好等于给它的行高）。 */
+  --stage-notice-slot: 26px;
+  /* 舞台行距：提示槽与棋盘之间只留视觉呼吸，不再浪费高度。 */
+  --stage-row-gap: 6px;
 }
 
 .studio__skip {
@@ -1140,16 +1229,19 @@ watch(boardMode, () => {
   transition: opacity 150ms var(--ease-standard);
 }
 
+/*
+ * 进入态只做透明度过渡，不再叠加 `visibility: hidden`：
+ * 进入动画期间元素已经可以被聚焦，而不可见元素会被浏览器拒绍聚焦（焦点反而落在 body）。
+ * `mode="out-in"` 已保证两层不会同时占位，不需要靠隐藏新旧元素来避免重叠。
+ */
 .workspace-fade-enter-from,
 .workspace-fade-leave-to {
   opacity: 0;
-  visibility: hidden;
 }
 
 .workspace-fade-enter-to,
 .workspace-fade-leave-from {
   opacity: 1;
-  visibility: visible;
 }
 
 .notice {
@@ -1259,67 +1351,11 @@ watch(boardMode, () => {
   font-variant-numeric: tabular-nums;
 }
 
-.card__meta strong {
-  color: var(--color-text-secondary);
-  font-weight: 600;
-}
-
 .card__desc {
   margin: 0;
   color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.45;
-}
-
-.compare-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-info-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-soft);
-}
-
-.compare-entry__btn {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-standard);
-}
-
-.compare-entry__btn:hover {
-  color: var(--color-info);
-}
-
-.compare-entry__icon {
-  flex: none;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.compare-entry__text {
-  color: var(--color-info-text);
-  font-size: 13px;
-  font-weight: 650;
-  flex: 1;
-  text-align: left;
-}
-
-.compare-entry__hint {
-  flex: none;
-  padding: 2px 6px;
-  border: 1px solid var(--color-info-border);
-  border-radius: var(--radius-xs);
-  background: rgb(255 255 255 / 15%);
-  color: var(--color-info-text);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
 }
 
 .status-banner {
@@ -1375,8 +1411,7 @@ watch(boardMode, () => {
   font-variant-numeric: tabular-nums;
 }
 
-.field,
-.color-picker {
+.field {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1389,55 +1424,6 @@ watch(boardMode, () => {
   color: var(--color-text-muted);
   font-size: 12px;
   font-weight: 600;
-}
-
-.seg {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-inset);
-}
-
-.seg__btn {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: 12.5px;
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
-}
-
-.seg__btn--sm {
-  font-size: 12px;
-  padding: 6px 6px;
-}
-
-.seg__btn:hover:not(.seg__btn--active) {
-  background: var(--color-surface-elevated);
-  color: var(--color-text);
-}
-
-.seg__btn--active {
-  border-color: var(--color-accent-border);
-  background: var(--color-accent-soft);
-  color: var(--color-accent-strong);
-  font-weight: 650;
 }
 
 .stone-dot {
@@ -1459,7 +1445,7 @@ watch(boardMode, () => {
 
 .action-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -1515,54 +1501,6 @@ watch(boardMode, () => {
   border-color: var(--color-danger);
   background: var(--color-danger);
   color: #fff;
-}
-
-.compare-cta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: flex-start;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px dashed var(--color-info-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-soft);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
-}
-
-.compare-cta:hover {
-  border-style: solid;
-  border-color: var(--color-info);
-  background: rgb(78 197 181 / 20%);
-}
-
-.compare-cta__title {
-  color: var(--color-info-text);
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.compare-cta__desc {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  color: var(--color-text-muted);
-  font-size: 11.5px;
-}
-
-.compare-cta__desc kbd {
-  padding: 2px 5px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-inset);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
 }
 
 .confirm-wrapper {
@@ -1686,67 +1624,8 @@ watch(boardMode, () => {
   white-space: nowrap;
 }
 
-.switch {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 38px;
-  padding: 7px 11px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-elevated);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard);
-}
 
-.switch:hover {
-  border-color: var(--color-accent-border);
-  background: var(--color-surface-hover);
-}
-
-.switch__label {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.switch__track {
-  flex: none;
-  width: 38px;
-  height: 21px;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--color-border-strong);
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-
-.switch[aria-checked='true'] .switch__track {
-  background: var(--color-accent);
-}
-
-.switch__thumb {
-  display: block;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: var(--color-text);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.switch[aria-checked='true'] .switch__thumb {
-  transform: translateX(17px);
-  background: var(--color-accent-text);
-}
-
-
-/* 高级设置卡片：可折叠收缩动画 */
+/* 棋面样式卡片：可折叠收缩动画 */
 .advanced__toggle {
   display: flex;
   gap: 8px;
@@ -1874,36 +1753,71 @@ watch(boardMode, () => {
 
 /* 桌面一屏工作区：棋盘完整锁在视口中，右侧检视栏独立滚动 */
 @media (min-width: 961px) and (min-height: 620px) {
+  /*
+   * 行数刻意只有一行：`.studio` 在流内的子元素始终只有一个（主工作区的
+   * `.workspace-container`，或研习 / 人机工作区），顶栏并不在 `.studio` 这一层。
+   * 原先写成 `auto minmax(0, 1fr)` 会让唯一子元素落进 `auto` 行，于是整块工作区
+   * 按内容取高：视口再高棋盘也不长，视口变矮则被 `overflow: hidden` 直接裁掉。
+   * 高度必须由 `.workspace-container` 内部继续分配，棋盘才真正受视口约束。
+   */
   .studio {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: 100vh;
     height: 100dvh;
     gap: 12px;
-    padding: 12px 18px 14px;
+    padding: 10px 18px 10px;
     overflow: hidden;
   }
 
-  .studio--study {
-    grid-template-rows: minmax(0, 1fr);
+  /* 主工作区的真实高度链：顶栏取内容高，其余全部交给棋盘所在的 `.workspace`。 */
+  .workspace-container {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 
   .workspace {
+    flex: 1 1 0;
     grid-template-columns: minmax(0, 1fr) 360px;
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
     align-items: stretch;
   }
 
+  /*
+   * 舞台改成显式的三行网格（操控条 / 提示槽 / 棋盘）。提示槽即使为空也占住
+   * 自己的行，`v-if` 提示出现或消失都不会改变棋盘可用高度，交叉点因此不移动。
+   */
   .stage {
+    display: grid;
+    grid-template-rows: auto var(--stage-notice-slot) minmax(0, 1fr);
+    row-gap: var(--stage-row-gap);
     min-height: 0;
   }
 
+  .stage > .notice {
+    grid-row: 2;
+    align-self: center;
+    padding: 2px 10px;
+    font-size: 12px;
+    /*
+     * 提示槽高度固定，不再由内容撑大：单行提示正好填满；更长的文案自然溢到
+     * 槽位上方/下方（覆盖住的只是棋盘上沿一条），保证「出现提示时交叉点不移位」。
+     */
+  }
+
+  /* 关闭按钮跟着紧凑：它原本 26px 高，会把提示条顶出槽位。 */
+  .stage > .notice .notice__dismiss {
+    min-width: 20px;
+    min-height: 20px;
+  }
+
   .stage__board {
+    grid-row: 3;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
-    flex: 1 1 0;
     min-height: 0;
   }
 

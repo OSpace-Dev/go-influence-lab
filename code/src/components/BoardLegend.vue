@@ -25,11 +25,11 @@ const showsInfluence = computed(() => props.displayMode === 'full');
 const showsDelta = computed(() => props.displayMode !== 'hidden');
 
 const AB_COMPARE_STEPS = [
-  { step: 1, desc: '在自由试摆或黑白轮流模式下，点"🔀 试下两步"或按 C 键' },
-  { step: 2, desc: '锁定当前盘面和颜色，可分别在 A、B 两个槽中尝试不同的落子' },
+  { step: 1, desc: '在自由试摆或黑白轮流模式下，点"🔀 比较两个落点"或按 C 键' },
+  { step: 2, desc: '锁定当前盘面和下一手颜色，在 A、B 两个槽各试一个同色候选落点' },
   { step: 3, desc: '点 A / B 在两个方案间快速切换，实时对比势力变化' },
-  { step: 4, desc: '按 Z 或右键撤销该槽的一步，或点"清除"清空整个槽' },
-  { step: 5, desc: '完成对比后，按 Esc 或点"返回"回到原盘面' },
+  { step: 4, desc: '按 Z 或右键清除当前槽候选，或点"清除当前槽候选"' },
+  { step: 5, desc: '完成比较后，按 Esc 或点"回到原盘"返回原盘面' },
 ] as const;
 
 const SHORTCUTS = [
@@ -37,7 +37,7 @@ const SHORTCUTS = [
   { keys: ['X'], label: '自由试摆下切换黑/白子' },
   { keys: ['V'], label: '循环切换势力视图（全盘 / 仅变化 / 隐藏）' },
   { keys: ['N'], label: '切换棋子手数显示' },
-  { keys: ['C'], label: '进入或退出 A/B 试下（A / B 键切槽）' },
+  { keys: ['C'], label: '进入或退出「比较两个落点」（A / B 键切槽）' },
   { keys: ['方向键'], label: '棋盘内移动游标，Enter/空格落子，Home 回天元' },
 ] as const;
 </script>
@@ -89,9 +89,9 @@ const SHORTCUTS = [
     <div class="legend__group legend__group--ab-compare" aria-labelledby="ab-compare-heading">
       <h3 class="legend__heading legend__heading--highlight" id="ab-compare-heading">
         <span class="legend__badge">✨ 新手推荐</span>
-        🔀 A/B 同局面对比
+        🔀 比较两个落点
       </h3>
-      <p class="legend__note legend__note--intro"><strong>场景</strong>：想快速对比两步棋，对比黑白两手候选</p>
+      <p class="legend__note legend__note--intro"><strong>场景</strong>：同一局面想比较同色的两个候选落点</p>
       <ol class="legend__ab-steps">
         <li v-for="item in AB_COMPARE_STEPS" :key="item.step" class="legend__ab-step">
           <span class="legend__ab-step-num">{{ item.step }}</span>
@@ -100,7 +100,7 @@ const SHORTCUTS = [
       </ol>
       <div class="legend__ab-tips">
         <p class="legend__tip"><strong>快捷键</strong>：C 进入 / A B 切槽 / Z 撤销 / Esc 返回</p>
-        <p class="legend__tip"><strong>提示</strong>：原盘不受影响，对比数据不保存。</p>
+        <p class="legend__tip"><strong>提示</strong>：原盘不受影响，比较数据不保存。</p>
       </div>
     </div>
 
@@ -337,7 +337,7 @@ const SHORTCUTS = [
   line-height: 1.4;
 }
 
-/* A/B 对比专项章节 */
+/* 比较两个落点专项章节 */
 .legend__group--ab-compare {
   padding: 10px 10px;
   border: 1px solid var(--color-info-border, #d0e8f2);

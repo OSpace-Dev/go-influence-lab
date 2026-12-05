@@ -186,6 +186,39 @@ kbd {
   outline-offset: 2px;
 }
 
+/* 跨工作区共享的「主界面」导航按钮：主工作区顶栏、研习与人机顶栏共用一套外观 */
+.home-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.home-btn:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-hover);
+  color: var(--color-accent-strong);
+}
+
+.home-btn__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
 /* 屏幕阅读器专用文本 */
 .visually-hidden {
   position: absolute;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 棋盘上方快捷操控条（Action Dock）：将最高频的「选子/轮次、撤销、A/B 试下、势力视图、手数」
+ * 棋盘上方快捷操控条（Action Dock）：将最高频的「选子/轮次、撤销、比较两个落点、势力视图、手数」
  * 直接贴近棋盘主视区，减少桌面端在棋盘与右侧栏之间的往返移动，也提升移动端单手可达性。
  */
 
@@ -60,7 +60,7 @@ const undoLabel = computed(() => (props.isComparing ? '清除本槽' : '撤销')
     <!-- 左段：执子/轮次 或 A/B 对比切槽 -->
     <div class="dock__group dock__group--primary">
       <template v-if="isComparing">
-        <span class="dock__tag dock__tag--compare">A/B 对比</span>
+        <span class="dock__tag dock__tag--compare">比较中</span>
         <div class="seg" role="group" aria-label="快速切换 A/B 候选">
           <button
             type="button"
@@ -160,10 +160,10 @@ const undoLabel = computed(() => (props.isComparing ? '清除本槽' : '撤销')
         class="dock__btn"
         :class="{ 'dock__btn--active': isComparing }"
         :aria-pressed="isComparing"
-        title="锁定当前局面，对比两手候选 (C 键)"
+        title="锁定当前局面，比较同色的两个候选落点 (C 键)"
         @click="emit('toggleCompare')"
       >
-        {{ isComparing ? '退出 A/B' : '🔀 试下两步' }}
+        {{ isComparing ? '退出比较' : '🔀 比较两个落点' }}
       </button>
     </div>
 
@@ -374,6 +374,40 @@ const undoLabel = computed(() => (props.isComparing ? '清除本槽' : '撤销')
 .stone-dot--white {
   background: radial-gradient(circle at 34% 30%, #ffffff 0%, #f2ece0 62%, #cfc5b4 100%);
   border: 1px solid #8c8374;
+}
+
+/*
+ * 桌面一屏工作区（与 `App.vue` / `useFitViewport` 同一阈值）：操控条直接换掉棋盘高度，
+ * 所以只收紧内边距与最小高度，不减少任何按钮，也不改图标尺寸。
+ */
+@media (min-width: 961px) and (min-height: 620px) {
+  .dock {
+    gap: 6px 10px;
+    padding: 3px 8px;
+  }
+
+  .dock__tag {
+    padding: 2px 7px;
+  }
+
+  .turn-pill {
+    min-height: 28px;
+    padding: 2px 9px;
+  }
+
+  .seg {
+    padding: 1px;
+  }
+
+  .seg__btn {
+    min-height: 26px;
+    padding: 3px 9px;
+  }
+
+  .dock__btn {
+    min-height: 28px;
+    padding: 3px 9px;
+  }
 }
 
 @media (max-width: 600px) {
