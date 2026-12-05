@@ -1889,7 +1889,7 @@ watch(boardMode, () => {
   }
 
   .workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(332px, 376px);
+    grid-template-columns: minmax(0, 1fr) 360px;
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
     align-items: stretch;

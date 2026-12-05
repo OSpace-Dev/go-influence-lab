@@ -512,9 +512,9 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
   flex: none;
 }
 
-@media (max-width: 1220px) {
+@media (max-width: 1360px) {
   .topbar {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 1fr auto;
     gap: 10px 14px;
   }
 
@@ -538,9 +538,15 @@ defineExpose({ focusStudyTrigger, focusAiTrigger });
   .topbar {
     grid-template-columns: minmax(0, 1fr);
     padding: 10px 12px;
+    gap: 10px 12px;
+  }
+
+  .topbar__brand {
+    gap: 8px;
   }
 
   .topbar__right {
+    grid-column: 1 / -1;
     justify-content: space-between;
     flex-wrap: wrap;
   }
