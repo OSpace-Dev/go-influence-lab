@@ -38,9 +38,10 @@ import { summarizeInfluence } from '../ui/influenceSummary';
 import { countChangedPoints, type DisplayMode } from '../ui/presentation';
 import { actionLabel, failureMessage } from '../ui/rulePresentation';
 import type { StoneStyle } from '../ui/stoneStyle';
+import { handleSuggestionShortcut } from '../ui/suggestionShortcut';
 import AreaScorePanel from './AreaScorePanel.vue';
 import ForceBalancePanel from './ForceBalancePanel.vue';
-import GameLibraryPanel from './GameLibraryPanel.vue';
+import GameLibraryDialog from './GameLibraryDialog.vue';
 import GoBoard from './GoBoard.vue';
 import StatusNotice from './StatusNotice.vue';
 import SuggestionPanel from './SuggestionPanel.vue';
@@ -86,13 +87,16 @@ let newGameLevelExplicit = false;
 /** 正在载入的目标棋局 ID（供列表按钮展示载入态）。 */
 const loadingGameId = shallowRef<string | null>(null);
 
-/** 当前局标题内联编辑态。 */
-const editingActiveTitle = shallowRef(false);
-const activeTitleDraft = shallowRef('');
-const activeTitleInputRef = useTemplateRef<HTMLInputElement>('activeTitleInputRef');
+const newGameSettingsOpen = shallowRef(false);
+const libraryOpenError = shallowRef('');
 
 const boardRef = useTemplateRef<InstanceType<typeof GoBoard>>('boardRef');
+const suggestionRef = useTemplateRef<InstanceType<typeof SuggestionPanel>>('suggestionRef');
 const backBtnRef = useTemplateRef<HTMLButtonElement>('backBtnRef');
+const libraryBtnRef = useTemplateRef<HTMLButtonElement>('libraryBtnRef');
+
+/** 棋局库 dialog 打开状态 */
+const libraryDialogOpen = shallowRef(false);
 
 /**
  * 进入焦点：在 `onMounted` 里聚焦棋盘。
@@ -114,26 +118,47 @@ function focusAiEntry(): void {
   backBtnRef.value?.focus({ preventScroll: true });
 }
 
-// Esc 快捷键返回原工作区
-let keydownListener: ((evt: KeyboardEvent) => void) | null = null;
+function openLibraryDialog(): void {
+  libraryOpenError.value = '';
+  libraryDialogOpen.value = true;
+}
 
-watch(
-  () => null,
-  () => {
-    keydownListener = (evt: KeyboardEvent) => {
-      if (evt.key === 'Escape' && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
-        onExit();
-      }
-    };
-    document.addEventListener('keydown', keydownListener);
-    return () => {
-      if (keydownListener) {
-        document.removeEventListener('keydown', keydownListener);
-      }
-    };
-  },
-  { immediate: true }
-);
+function closeLibraryDialog(): void {
+  libraryDialogOpen.value = false;
+}
+
+// Esc 快捷键返回原工作区；H 快捷键请求「推荐一手」（与侧栏按钮同一动作）
+function onWorkspaceKeydown(evt: KeyboardEvent): void {
+  if (evt.defaultPrevented) {
+    return;
+  }
+  if (evt.key === 'Escape') {
+    // 棋局库对话框打开时 Esc 归对话框自己处理。
+    if (!libraryDialogOpen.value && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
+      onExit();
+    }
+    return;
+  }
+  // 只问一手：不落子、不停着、不存档，也不移动焦点。
+  // 「能不能请求」由面板的 canRequest 决定；对话框/输入框/IME/长按/修饰键由判定模块退让。
+  if (
+    handleSuggestionShortcut(evt, {
+      enabled: !libraryDialogOpen.value,
+      canRequest: suggestionRef.value?.canRequest === true,
+      request: requestHintSuggestion,
+    })
+  ) {
+    evt.preventDefault();
+  }
+}
+
+/** H 快捷键的执行体：直接调用面板暴露的请求动作，与按钮点击共享同一个入口。 */
+function requestHintSuggestion(): void {
+  suggestionRef.value?.requestSuggestion();
+}
+
+onMounted(() => document.addEventListener('keydown', onWorkspaceKeydown));
+onBeforeUnmount(() => document.removeEventListener('keydown', onWorkspaceKeydown));
 
 const EMPTY_BOARD = createBoard([]);
 
@@ -248,13 +273,13 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
       return {
         tone: 'ready',
         title: '尚未打开棋局',
-        detail: `可点击「继续上局」恢复「${recentActiveGame.value.title}」，或在右侧列表中任选一盘 / 新开一局。`,
+        detail: `可点击「继续上局」恢复「${recentActiveGame.value.title}」，或在棋局库中任选一盘。`,
       };
     }
     return {
       tone: 'ready',
       title: '尚未打开棋局',
-      detail: '在右侧选择执子与棋力后点击「新开一局」，每盘棋都会独立保存在本机。',
+      detail: '在下方选择执子与棋力后点击「新开一局」，每盘棋都会独立保存在本机。',
     };
   }
 
@@ -404,7 +429,7 @@ const saveBadge = computed<Readonly<{ tone: 'ok' | 'busy' | 'error'; text: strin
 
 const boardHint = computed(() => {
   if (!hasActiveGame.value) {
-    return '尚未打开棋局：在右侧点击「新开一局」或从「我的棋局」选择一盘继续。';
+    return '尚未打开棋局：新开一局，或从顶栏「棋局库」选择一盘。';
   }
   if (ai.isConflict.value) {
     return '这盘棋已在其他标签页更新，请点击「重新载入」同步最新进度。';
@@ -416,7 +441,7 @@ const boardHint = computed(() => {
     return '数子阶段：点击棋子按整块标记或取消死子，完成后在右侧确认计分。';
   }
   if (ai.phase.value === 'confirmed' || ai.phase.value === 'resigned') {
-    return '本局已结束（只读查看）：可在右侧切换其他棋局或新开一局。';
+    return '本局已结束。可打开棋局库查看其他对局。';
   }
   if (ai.engineStatus.value !== 'ready') {
     return '本地 KataGo 服务尚未就绪，当前可查看盘面，暂不可落子。';
@@ -438,7 +463,7 @@ const boardHint = computed(() => {
 
 const boardAriaHint = computed(() => {
   if (!hasActiveGame.value) {
-    return '尚未打开人机棋局，请在右侧新建或选择一盘棋。';
+    return '尚未打开人机棋局，请新开一局或从顶栏棋局库选择一盘。';
   }
   if (markDead.value) {
     return '人机对局数子阶段：用方向键移动焦点，Enter 或空格切换整块死子。';
@@ -612,7 +637,6 @@ async function onCreateNewGame(): Promise<void> {
     return;
   }
   confirmingResign.value = false;
-  editingActiveTitle.value = false;
   clearNotice();
   const created = await ai.createNewGame({
     playerColor: newGameColor.value,
@@ -620,6 +644,7 @@ async function onCreateNewGame(): Promise<void> {
     setup: { handicap: newGameHandicap.value, komi: newGameKomi.value },
   });
   if (created !== null) {
+    newGameSettingsOpen.value = false;
     setNotice(`已新建棋局「${created.title}」，原有棋局不受影响。`, 'info');
     void nextTick(() => boardRef.value?.focusBoard());
   }
@@ -630,13 +655,17 @@ async function onOpenGame(id: string): Promise<void> {
     return;
   }
   confirmingResign.value = false;
-  editingActiveTitle.value = false;
+  libraryOpenError.value = '';
   clearNotice();
   loadingGameId.value = id;
   try {
     const opened = await ai.openGame(id);
     if (opened !== null) {
+      newGameSettingsOpen.value = false;
+      closeLibraryDialog();
       void nextTick(() => boardRef.value?.focusBoard());
+    } else if (libraryDialogOpen.value && loadingGameId.value === id) {
+      libraryOpenError.value = ai.saveError.value?.message ?? '未能打开该棋局，请重试。';
     }
   } finally {
     if (loadingGameId.value === id) {
@@ -655,7 +684,6 @@ async function onContinueRecent(): Promise<void> {
 
 async function onReloadGame(): Promise<void> {
   confirmingResign.value = false;
-  editingActiveTitle.value = false;
   clearNotice();
   const reloaded = await ai.reloadGame();
   if (reloaded !== null) {
@@ -668,44 +696,6 @@ async function onRetrySave(): Promise<void> {
   const ok = await ai.retrySave();
   if (ok) {
     setNotice('棋局进度已重新保存成功。', 'info');
-  }
-}
-
-function startActiveTitleEdit(): void {
-  if (!hasActiveGame.value || ai.isConflict.value || ai.isSaving.value) {
-    return;
-  }
-  editingActiveTitle.value = true;
-  activeTitleDraft.value = ai.gameTitle.value;
-  void nextTick(() => {
-    activeTitleInputRef.value?.focus();
-    activeTitleInputRef.value?.select();
-  });
-}
-
-function cancelActiveTitleEdit(): void {
-  editingActiveTitle.value = false;
-  activeTitleDraft.value = '';
-}
-
-async function submitActiveTitleEdit(): Promise<void> {
-  const trimmed = activeTitleDraft.value.trim();
-  editingActiveTitle.value = false;
-  if (trimmed === '' || trimmed === ai.gameTitle.value) {
-    return;
-  }
-  const updated = await ai.renameActiveGame(trimmed);
-  if (updated !== null) {
-    setNotice(`已重命名为「${updated.title}」。`, 'info');
-  }
-}
-
-async function onToggleActiveArchive(): Promise<void> {
-  const nextArchived = !ai.gameArchived.value;
-  const updated = await ai.setActiveArchived(nextArchived);
-  if (updated !== null) {
-    setNotice(nextArchived ? '已归档当前棋局（随时可恢复）。' : '已从归档恢复当前棋局。', 'info');
-    void library.refresh();
   }
 }
 
@@ -797,6 +787,28 @@ watch(
       </div>
 
       <div class="ai-topbar__right">
+        <!-- 棋局库按钮：打开 dialog 管理所有棋局 -->
+        <button
+          ref="libraryBtnRef"
+          type="button"
+          class="library-btn"
+          aria-haspopup="dialog"
+          @click="openLibraryDialog"
+        >
+          <svg class="library-btn__icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M3 3h4v2H3zM3 6h4v2H3zM3 9h4v2H3z"
+              fill="currentColor"
+            />
+            <path
+              d="M9 3h6v2H9zM9 6h6v2H9zM9 9h6v2H9zM9 12h6v2H9z"
+              fill="currentColor"
+              opacity="0.5"
+            />
+          </svg>
+          <span>棋局库</span>
+        </button>
+
         <!-- 从主工作区进入时额外给一个直达主界面入口；棋局已落库，回主界面后可继续上局 -->
         <button
           v-if="returnTarget === 'workspace'"
@@ -1000,8 +1012,8 @@ watch(
         </div>
       </section>
 
-      <!-- 右侧控制栏：当前对局 -> 快捷续下/新开一局 -> 我的棋局 -> 数子 -> 势力示意 -->
-      <aside class="ai-inspector" aria-label="人机对局控制与棋局库">
+      <!-- 跨局管理在棋局库中，侧栏仅保留当前任务。 -->
+      <aside class="ai-inspector" aria-label="当前对局控制">
         <!-- 1. 当前对局状态与操作 -->
         <section class="card" aria-labelledby="ai-status-heading">
           <div class="card__head">
@@ -1013,50 +1025,9 @@ watch(
             </span>
           </div>
 
-          <template v-if="hasActiveGame">
-            <div class="active-title-bar">
-              <form
-                v-if="editingActiveTitle"
-                class="active-title-bar__form"
-                @submit.prevent="submitActiveTitleEdit"
-              >
-                <input
-                  ref="activeTitleInputRef"
-                  v-model="activeTitleDraft"
-                  type="text"
-                  class="active-title-bar__input"
-                  maxlength="60"
-                  aria-label="修改当前棋局名称"
-                  @keydown.esc.stop="cancelActiveTitleEdit"
-                />
-                <button type="submit" class="mini-btn mini-btn--accent">保存</button>
-                <button type="button" class="mini-btn" @click="cancelActiveTitleEdit">取消</button>
-              </form>
-              <template v-else>
-                <strong class="active-title-bar__name" :title="ai.gameTitle.value">
-                  {{ ai.gameTitle.value }}
-                </strong>
-                <div class="active-title-bar__ops">
-                  <button
-                    type="button"
-                    class="mini-btn"
-                    :disabled="ai.isConflict.value || ai.isSaving.value"
-                    @click="startActiveTitleEdit"
-                  >
-                    改名
-                  </button>
-                  <button
-                    type="button"
-                    class="mini-btn"
-                    :disabled="ai.isConflict.value || ai.isSaving.value"
-                    @click="onToggleActiveArchive"
-                  >
-                    {{ ai.gameArchived.value ? '恢复' : '归档' }}
-                  </button>
-                </div>
-              </template>
-            </div>
-          </template>
+          <div v-if="hasActiveGame" class="active-title-bar">
+            <strong class="active-title-bar__name" :title="ai.gameTitle.value">{{ ai.gameTitle.value }}</strong>
+          </div>
 
           <div
             class="status-box"
@@ -1219,6 +1190,7 @@ watch(
         <!-- 指导棋：按需问一手参考，不落子、不停着、不存档 -->
         <SuggestionPanel
           v-if="hasActiveGame"
+          ref="suggestionRef"
           :moves="ai.moves.value"
           :context="ai.moveContext.value"
           :game-id="ai.activeGameId.value"
@@ -1229,8 +1201,11 @@ watch(
           @suggested-move="onSuggestedMove"
         />
 
-        <!-- 2. 新开一局（独立记录，绝不覆盖旧局） -->
-        <section class="card" aria-labelledby="ai-new-game-heading">
+        <!-- 2. 新开一局（无活动棋局时直接展示，有活动棋局时点击触发） -->
+        <button v-if="hasActiveGame" class="btn" type="button" :aria-expanded="newGameSettingsOpen" @click="newGameSettingsOpen = !newGameSettingsOpen">
+          {{ newGameSettingsOpen ? '收起开局设置' : '新开一局' }}
+        </button>
+        <section v-if="!hasActiveGame || newGameSettingsOpen" class="card" aria-labelledby="ai-new-game-heading">
           <div class="card__head">
             <h2 id="ai-new-game-heading" class="card__title">新开一局</h2>
             <span class="card__sub-note">独立存档 · 不覆盖旧局</span>
@@ -1314,31 +1289,7 @@ watch(
           </button>
         </section>
 
-        <!-- 3. 我的棋局列表（筛选、分页、继续/查看、改名、归档/恢复） -->
-        <section class="card">
-          <GameLibraryPanel
-            :filter="library.filter.value"
-            :games="library.games.value"
-            :total="library.total.value"
-            :page="library.page.value"
-            :page-count="library.pageCount.value"
-            :can-prev-page="library.canPrevPage.value"
-            :can-next-page="library.canNextPage.value"
-            :status="library.status.value"
-            :error="library.error.value"
-            :active-game-id="ai.activeGameId.value"
-            :mutating-game-id="library.mutatingGameId.value"
-            :loading-game-id="loadingGameId"
-            @change-filter="onLibraryFilterChange"
-            @change-page="onLibraryPageChange"
-            @refresh="onLibraryRefresh"
-            @open="onOpenGame"
-            @rename="onLibraryRename"
-            @toggle-archive="onLibraryToggleArchive"
-          />
-        </section>
-
-        <!-- 4. 中国数子面板（已打开棋局且非认输时展示） -->
+        <!-- 3. 中国数子面板（已打开棋局且非认输时展示） -->
         <section
           v-if="hasActiveGame && ai.phase.value !== 'resigned'"
           class="card"
@@ -1371,6 +1322,32 @@ watch(
         </p>
       </aside>
     </main>
+
+    <!-- 棋局库 dialog：筛选、分页、改名、归档等全部功能 -->
+    <GameLibraryDialog
+      :is-open="libraryDialogOpen"
+      :filter="library.filter.value"
+      :games="library.games.value"
+      :total="library.total.value"
+      :page="library.page.value"
+      :page-count="library.pageCount.value"
+      :can-prev-page="library.canPrevPage.value"
+      :can-next-page="library.canNextPage.value"
+      :status="library.status.value"
+      :error="library.error.value"
+      :active-game-id="ai.activeGameId.value"
+      :mutating-game-id="library.mutatingGameId.value"
+      :loading-game-id="loadingGameId"
+      :load-error="libraryOpenError"
+      :trigger-ref="libraryBtnRef"
+      @close="closeLibraryDialog"
+      @change-filter="onLibraryFilterChange"
+      @change-page="onLibraryPageChange"
+      @refresh="onLibraryRefresh"
+      @open="onOpenGame"
+      @rename="onLibraryRename"
+      @toggle-archive="onLibraryToggleArchive"
+    />
   </div>
 </template>
 
@@ -1467,6 +1444,41 @@ watch(
   font-size: 10.5px;
   font-weight: 600;
   text-align: center;
+}
+
+.library-btn,
+.home-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-elevated);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.library-btn:hover,
+.home-btn:hover {
+  border-color: var(--color-accent-border);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.library-btn__icon,
+.home-btn__icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .ai-topbar__title-wrap {

@@ -86,10 +86,7 @@ function openActionLabel(record: GameRecord): string {
 <template>
   <section class="library" aria-labelledby="game-library-heading">
     <div class="library__head">
-      <div class="library__title-row">
-        <h2 id="game-library-heading" class="library__title">我的棋局</h2>
-        <span class="library__count">{{ total }} 盘</span>
-      </div>
+      <span class="library__count">{{ total }} 盘</span>
       <button
         type="button"
         class="library__refresh"
@@ -145,9 +142,7 @@ function openActionLabel(record: GameRecord): string {
         <template v-else>暂无已归档的棋局</template>
       </p>
       <p class="library__empty-desc">
-        <template v-if="filter === 'active'">
-          在上方选择执子与棋力后点击「新开一局」，每盘都会独立存档。
-        </template>
+        <template v-if="filter === 'active'">返回对局可新开一局。</template>
         <template v-else-if="filter === 'finished'">
           认输或确认数子后的棋局会出现在这里，随时可打开查看盘面。
         </template>

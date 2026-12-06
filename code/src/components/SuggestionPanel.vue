@@ -24,6 +24,7 @@ import {
   suggestionHintText,
   suggestionMoveLabel,
 } from '../ui/suggestionPresentation';
+import { SUGGESTION_SHORTCUT_ARIA, SUGGESTION_SHORTCUT_LABEL } from '../ui/suggestionShortcut';
 
 const props = defineProps<{
   /** 当前完整着手历史（含停着）。 */
@@ -88,9 +89,16 @@ const buttonLabel = computed(() => {
   return suggestion.value === null ? '推荐一手' : '重新推荐';
 });
 
-function onRequest(): void {
+/**
+ * 唯一的请求入口：按钮点击与父级的 H 快捷键都走这里。
+ * `request()` 自身会再判一次「现在能不能给建议」，被阻断时不发请求、不动棋局。
+ */
+function requestSuggestion(): void {
   void request();
 }
+
+// H 快捷键由人机工作区统一定向到这里（工作区负责对话框/工作区失效的判定）。
+defineExpose({ canRequest, requestSuggestion });
 </script>
 
 <template>
@@ -102,10 +110,13 @@ function onRequest(): void {
       class="suggestion-btn"
       :disabled="!canRequest"
       :aria-busy="busy"
-      @click="onRequest"
+      :aria-keyshortcuts="SUGGESTION_SHORTCUT_ARIA"
+      :title="`${buttonLabel}（${SUGGESTION_SHORTCUT_LABEL} 快捷键，不替你落子）`"
+      @click="requestSuggestion"
     >
       <span v-if="busy" class="suggestion-btn__spinner" aria-hidden="true"></span>
-      {{ buttonLabel }}
+      <span class="suggestion-btn__label">{{ buttonLabel }}</span>
+      <kbd class="suggestion-btn__kbd">{{ SUGGESTION_SHORTCUT_LABEL }}</kbd>
     </button>
 
     <!-- 建议结果：出现/作废都只说这一次，不追加解说 -->
@@ -181,6 +192,26 @@ function onRequest(): void {
   color: var(--color-text-faint);
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+.suggestion-btn__label {
+  min-width: 0;
+}
+
+.suggestion-btn__kbd {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-xs);
+  background: rgb(255 255 255 / 18%);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-align: center;
+  opacity: 0.85;
 }
 
 .suggestion-btn__spinner {
