@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import type { AiGameSetup } from '../src/domain/aiGameRules';
 import { createRulePosition, type RulePosition } from '../src/domain/rules';
 import { ServiceError } from './errors';
 import { isHumanLevel, makeQuery, object, selectHumanMove, selectMove, VISITS,
@@ -121,13 +122,14 @@ export class AnalysisEngine {
     }, () => this.retire(gen, 'warmup failed'));
   }
 
-  async move(moves: readonly Move[], position: RulePosition, level: Level, signal: AbortSignal): Promise<Move> {
+  async move(moves: readonly Move[], position: RulePosition, level: Level, signal: AbortSignal,
+    setup?: AiGameSetup): Promise<Move> {
     const gen = this.generation;
     const humanLevel = isHumanLevel(level) ? level : undefined;
     if (humanLevel !== undefined && !this.humanReady) throw new ServiceError('HUMAN_MODEL_UNAVAILABLE');
     if (!gen || !this.ready) throw new ServiceError('ENGINE_UNAVAILABLE');
     if (gen.job) throw new ServiceError('ENGINE_BUSY');
-    return this.query(gen, moves, position, VISITS[level], this.options.moveMs ?? 5_000, humanLevel, signal);
+    return this.query(gen, moves, position, VISITS[level], this.options.moveMs ?? 5_000, humanLevel, signal, setup);
   }
 
   async stop(): Promise<void> {
@@ -182,7 +184,7 @@ export class AnalysisEngine {
   }
 
   private query(gen: Generation, moves: readonly Move[], position: RulePosition, visits: number,
-    timeout: number, humanLevel: HumanLevel | undefined, signal?: AbortSignal): Promise<Move> {
+    timeout: number, humanLevel: HumanLevel | undefined, signal?: AbortSignal, setup?: AiGameSetup): Promise<Move> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(new ServiceError('ENGINE_UNAVAILABLE'));
@@ -200,7 +202,7 @@ export class AnalysisEngine {
       };
       gen.job = job;
       signal?.addEventListener('abort', onAbort, { once: true });
-      this.send(gen, makeQuery(id, moves, visits, humanLevel));
+      this.send(gen, makeQuery(id, moves, visits, humanLevel, setup));
     });
   }
 

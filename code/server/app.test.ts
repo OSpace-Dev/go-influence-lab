@@ -66,6 +66,23 @@ describe('local KataGo API with a subprocess', () => {
     expect((await move()).statusCode).toBe(200);
   });
 
+  it('analyzes the actual turn in a handicap game (including player guidance), but not either scoring terminal', async () => {
+    const args = [fileURLToPath(new URL('./fake-engine.mjs', import.meta.url)), 'handicap'];
+    const { engine, ready, post } = await setup({ args });
+    const input = { setup: { handicap: 2, komi: 4.5 }, aiColor: 'black', level: 'challenge' };
+    engine.start();
+    await ready();
+    // White is next, although the opponent AI is black. Q16 is an occupied setup stone.
+    expect((await post({ ...input, moves: [] })).json()).toEqual({ move: 342 });
+    const moves = [0, null, 1, null, 2];
+    expect((await post({ ...input, moves })).json()).toEqual({ move: 342 });
+    for (const ended of [[null, null], [...moves, null], [...moves, null, 3], [72]]) {
+      failure(await post({ ...input, moves: ended }), 400, 'INVALID_HISTORY');
+    }
+    failure(await post({ setup: input.setup, level: input.level, moves: [] }), 400, 'INVALID_REQUEST');
+    failure(await post({ aiColor: input.aiColor, level: input.level, moves: [] }), 400, 'INVALID_REQUEST');
+  });
+
   it('warms Human SL, samples all three ranks and keeps challenge on normal search', async () => {
     let calls = 0;
     const { engine, move, ready, health } = await setup({ rng: () => { calls++; return 0.55; } });

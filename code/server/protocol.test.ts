@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromGtp, replay, selectHumanMove, toGtp } from './protocol';
+import { fromGtp, makeQuery, replay, selectHumanMove, toGtp } from './protocol';
 
 const point = (coord: string) => fromGtp(coord) as number;
 const search = [{ order: 0, move: 'Q16' }];
@@ -49,6 +49,12 @@ describe('analysis protocol and shared rules', () => {
     for (let i = 0; i < 361; i++) expect(fromGtp(toGtp(i))).toBe(i);
     expect(fromGtp('pass')).toBeNull();
     for (const bad of ['I19', 'U19', 'A0', 'A20', 'A01', 'resign', null, 0]) expect(fromGtp(bad)).toBeUndefined();
+  });
+
+  it('uses selected komi independently of handicap, keeping empty-board play black first', () => {
+    const query = makeQuery('test', [0, null], 256, undefined, { handicap: 0, komi: 4.5 });
+    expect(query).toMatchObject({ initialPlayer: 'B', moves: [['B', 'A19'], ['W', 'pass']], komi: 4.5 });
+    expect(query).not.toHaveProperty('initialStones');
   });
 
   it('replays capture, simple ko, suicide and two-pass finish', () => {

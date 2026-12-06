@@ -4,10 +4,13 @@
  * 约定：
  * - `GET /api/katago/health` -> `{ ready: boolean, humanReady?: boolean }`（服务未就绪时可能返回 503，缺省 `humanReady` 视为 `false`）
  * - `POST /api/katago/move` -> 请求 `{ moves: (number | null)[], level: 'beginner' | 'practice' | 'advanced' | 'challenge' }`，
+ *   新对局同时传 `setup` 与 `aiColor`；缺省则按旧契约处理。
+ *   `aiColor` 仅用于终局判断；分析执子方由初始盘面和手顺决定（也支持玩家回合的指导）。
  *   成功 200 返回 `{ move: number | null }`，错误返回 `{ code, message }`。
  * - 支持传入自定义 `fetch` 实现，便于测试与状态竞态验证。
  */
 
+import type { AiMoveContext } from '../domain/aiGameRules';
 import { POINT_COUNT } from '../domain/board';
 
 export type AiLevel = 'beginner' | 'practice' | 'advanced' | 'challenge';
@@ -41,6 +44,7 @@ export type KataGoAdapter = Readonly<{
     moves: readonly (number | null)[],
     level: AiLevel,
     signal?: AbortSignal,
+    context?: AiMoveContext,
   ) => Promise<number | null>;
 }>;
 
@@ -181,6 +185,7 @@ export function createKataGoAdapter(
     moves: readonly (number | null)[],
     level: AiLevel,
     signal?: AbortSignal,
+    context?: AiMoveContext,
   ): Promise<number | null> {
     let response: Response;
     try {
@@ -190,7 +195,7 @@ export function createKataGoAdapter(
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ moves: [...moves], level }),
+        body: JSON.stringify({ moves: [...moves], level, ...context }),
       };
       if (signal !== undefined) {
         init.signal = signal;

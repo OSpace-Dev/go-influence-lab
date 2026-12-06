@@ -13,6 +13,8 @@ import {
   type KataGoAdapter,
   type KataGoHealthResult,
 } from '../api/katagoClient';
+import { gameStatusLabel } from '../ui/gameLibraryPresentation';
+import type { AiMoveContext } from '../domain/aiGameRules';
 import { BOARD_SIZE } from '../domain/board';
 import { useAiGame, type AiGameSession, type UseAiGameOptions } from './useAiGame';
 
@@ -37,6 +39,7 @@ interface PendingMoveCall {
   level: AiLevel;
   signal: AbortSignal | undefined;
   deferred: Deferred<number | null>;
+  context: AiMoveContext | undefined;
 }
 
 function createFakeAdapter(
@@ -51,9 +54,9 @@ function createFakeAdapter(
       healthCalls += 1;
       return healthResult;
     },
-    requestMove(moves, level, signal) {
+    requestMove(moves, level, signal, context) {
       const deferred = createDeferred<number | null>();
-      const call: PendingMoveCall = { moves: [...moves], level, signal, deferred };
+      const call: PendingMoveCall = { moves: [...moves], level, signal, deferred, context };
       moveCalls.push(call);
       return deferred.promise;
     },
@@ -95,7 +98,7 @@ function createFakeGamesAdapter(initialRecords: GameRecord[] = []) {
       });
       return { games: filtered.slice(offset, offset + limit), total: filtered.length };
     },
-    async createGame({ playerColor, level }) {
+    async createGame({ playerColor, level, setup }) {
       createCalls.push({ playerColor, level });
       idSeq += 1;
       const id = `game-${idSeq}`;
@@ -109,6 +112,7 @@ function createFakeGamesAdapter(initialRecords: GameRecord[] = []) {
         updatedAt: now,
         playerColor,
         level,
+        ...(setup === undefined ? {} : { setup }),
         snapshot: { moves: [], dead: [], result: null },
       };
       store.set(id, record);
@@ -245,6 +249,96 @@ async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+describe('人机开局设置与自动进入待确认数子', () => {
+  it('让子白先：先保存，真实第三次 AI 停着后标死确认，重载并悔棋仍保留让子', async () => {
+    const fake = createFakeAdapter();
+    const games = createFakeGamesAdapter();
+    const game = createSession({ adapter: fake.adapter, gamesAdapter: games.adapter, autoCheckHealth: false });
+    await game.checkHealth();
+    const setup = { handicap: 2, komi: 4.5 } as const;
+    const created = (await game.createNewGame({ playerColor: 'black', setup }))!;
+    expect(game.setup.value).toEqual(setup);
+    expect(game.board.value[Q16]).toBe('black');
+    expect(game.board.value[D4]).toBe('black');
+    expect(game.numbers.value[Q16]).toBeNull();
+    expect(game.actionCount.value).toBe(0);
+    expect(game.nextColor.value).toBe('white');
+    expect(game.canUndo.value).toBe(false);
+    expect(game.estimate.value.komi).toBe(4.5);
+    expect(fake.moveCalls[0]).toMatchObject({ moves: [], context: { setup, aiColor: 'white' } });
+    fake.moveCalls[0]!.deferred.resolve(null);
+    await flushMicrotasks();
+    expect(game.phase.value).toBe('playing');
+    expect(game.place(0)).toEqual({ ok: true });
+    await flushMicrotasks();
+    fake.moveCalls[1]!.deferred.resolve(null);
+    await flushMicrotasks();
+    expect(game.phase.value).toBe('playing');
+    expect(game.place(1)).toEqual({ ok: true });
+    await flushMicrotasks();
+    const ongoing = games.store.get(created.id);
+    expect(ongoing?.snapshot.moves).toEqual([null, 0, null, 1]);
+
+    // Simulate reopening with an AI turn saved, then receive the third pass.
+    await game.reloadGame();
+    expect(fake.moveCalls[2]!.signal?.aborted).toBe(true);
+    expect(fake.moveCalls[3]).toMatchObject({ moves: ongoing?.snapshot.moves, context: { setup, aiColor: 'white' } });
+    fake.moveCalls[3]!.deferred.resolve(null);
+    await flushMicrotasks();
+    expect(game.moves.value).toEqual([null, 0, null, 1, null]);
+    expect(game.consecutivePasses.value).toBe(1);
+    expect(game.scoringReason.value).toBe('ai-pass-streak');
+    expect(game.phase.value).toBe('finished');
+    expect(gameStatusLabel(games.store.get(created.id)!)).toBe('待确认数子');
+    expect(game.deadCount.value).toBe(0);
+    await game.reloadGame();
+    expect(fake.moveCalls).toHaveLength(4);
+    expect(game.scoringReason.value).toBe('ai-pass-streak');
+    expect(game.toggleDead(Q16)).toBe(true);
+    expect(game.confirmScoring()).toBe(true);
+    await flushMicrotasks();
+    expect(games.store.get(created.id)?.snapshot).toEqual({ moves: [null, 0, null, 1, null], dead: [Q16], result: 'scored' });
+    await game.reloadGame();
+    expect(game.phase.value).toBe('confirmed');
+    expect(game.score.value).toMatchObject({ komi: 4.5, white: { total: 4.5 } });
+    expect(game.dead.value.has(Q16)).toBe(true);
+    expect(game.undo()).toBe(true);
+    await flushMicrotasks();
+    expect(game.scoringReason.value).toBeNull();
+    expect(game.isPlayerTurn.value).toBe(true);
+    expect(game.moves.value).toEqual([null, 0, null]);
+    expect(game.board.value[Q16]).toBe('black');
+    expect(game.numbers.value[0]).toBe(2);
+    expect(game.deadCount.value).toBe(0);
+  });
+
+  it('让子白先：玩家执白不请求引擎首手，双方连停优先并恢复旧局默认', async () => {
+    const fake = createFakeAdapter();
+    const games = createFakeGamesAdapter();
+    const legacy = await games.adapter.createGame({ playerColor: 'white', level: 'challenge' });
+    await games.adapter.saveSnapshot(legacy.id, 0, { moves: [null, 0, null, 1, null, 2, 3], dead: [], result: null });
+    const game = createSession({ adapter: fake.adapter, gamesAdapter: games.adapter, autoCheckHealth: false });
+    await game.checkHealth();
+    await game.createNewGame({ playerColor: 'white', setup: { handicap: 9, komi: 4.5 } });
+    expect(game.isPlayerTurn.value).toBe(true);
+    expect(fake.moveCalls).toHaveLength(0);
+    expect(game.pass().ok).toBe(true);
+    await flushMicrotasks();
+    fake.moveCalls[0]!.deferred.resolve(null);
+    await flushMicrotasks();
+    expect(game.scoringReason.value).toBe('double-pass');
+    expect(game.undo()).toBe(true);
+    await flushMicrotasks();
+    expect(game.moves.value).toEqual([]);
+    expect(game.board.value.filter((color) => color === 'black')).toHaveLength(9);
+    await game.openGame(legacy.id);
+    expect(game.phase.value).toBe('playing');
+    expect(game.setup.value).toEqual({ handicap: 0, komi: 7.5 });
+    expect(game.moveContext.value).toBeUndefined();
+    expect(game.isPlayerTurn.value).toBe(true);
+  });
+});
 
 describe('useAiGame 基础回合与执子切换（无存档模式兼容）', () => {
   it('玩家执黑：落子后锁定棋盘，AI 返回合法着法后解锁并恢复玩家回合', async () => {

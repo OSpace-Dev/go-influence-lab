@@ -11,7 +11,7 @@ A tool for learning and exploring Go, designed to help players understand how mo
 | 试摆 | 自由换色或黑白轮流，观察一手棋的势力变化；可在同一局面比较两个候选落点。 |
 | 双人对局 | 在独立棋盘上按规则轮流落子；双方连续停着后，手动标死并确认中国数子结果。 |
 | 棋谱研习 | 跟内置教学棋例学习，或导入本地 19 路 SGF 主线回放、试下。 |
-| 人机对局 | 连接可选的本机 KataGo 服务，新开一局或从棋局库续下。其他三个入口不需要服务。 |
+| 人机对局 | 在本机与 KataGo 对弈，可设让子和贴目、请教一手，或从棋局库续下。其他三个入口不需要服务。 |
 
 试摆与双人对局支持右键撤销、显示手数与查看双方势力。势力示意不是地盘或胜率，也不判断死活。
 
@@ -143,18 +143,20 @@ bash deploy/katago-deploy.sh rollback [--tag TAG]  # 回滚到 :previous 或指�
 
 ### 棋局存档与续下
 
-本机服务为每盘人机对局分配独立 ID。进行中、已结束和已归档分开；双停后未确认数子仍属进行中。离开对局不会结束棋局，继续时按着手历史恢复，不在后台替未打开的棋局请求应手。第一批不包含复盘接入或 SGF 导出。
+本机服务为每盘人机对局分配独立 ID。新局可选无让子或固定让 2–9 子，并单独设定白方贴目（含 4.5、7.5 点）。让子局由黑方预置、白方先行。需要指导时可以主动请 KataGo 推荐一手，推荐本身不落子，也不计入停着。双方连续停着，或新规则棋局中机器连续三个自己的回合停着，都会进入数子；由玩家标死并确认后才宣布胜负。旧局保留原有规则。
+
+进行中、已结束和已归档分开；尚未确认数子的棋局仍属进行中。离开对局不会结束棋局，继续时按开局设置和着手历史恢复，不在后台替未打开的棋局请求应手。功能边界见[人机指导棋、让子与终局](docs/product/2026-12-05-02-人机指导棋与终局设置.md)。
 
 Compose 使用独立的 `go-influence-katago_games` named volume，将 `/data/go.sqlite` 与只读模型分开。更换镜像不应丢失存档；不要用 `docker compose down -v` 删除卷。**更新前先备份，更新后除引擎检查外单独验收存档**。卷权限、备份、恢复和迁移步骤见 [部署说明](deploy/README.md#棋局库备份恢复与迁移)。存档初始化或写入失败不影响静态页面与独立的 KataGo API。
 
 ### 服务契约和开发测试
 
 - `GET /api/katago/health` 返回 `{ready:boolean,humanReady:boolean}`；两字段分别表示主模型与拟人棋力可用，健康检查本身不触发推理。
-- `POST /api/katago/move` 只接 JSON `{moves:(number|null)[],level:"beginner"|"practice"|"advanced"|"challenge"}`。完整历史由空盘黑先，固定 19 路、面积计分、简单劫、禁自杀和白贴 7.5；最多 1000 手及 64 KiB。拟人档从官方 `rank_15k`、`rank_8k`、`rank_2k` 的 `humanPolicy` 按合法落子的权重抽样，64 visits 的常规搜索只决定是否停着（仅第一推荐为停着才停）。挑战按常规搜索 256 visits；旧 `fast` / `standard` 仍按 128 / 256 visits。档位模拟人类落子分布，不是棋力认证。
+- `POST /api/katago/move` 接收 JSON。旧请求传 `{moves,level}`，从空盘黑先、白贴 7.5 开始；新请求另传成对的 `setup: {handicap, komi}` 与 `aiColor`。着手历史不含初始让子。均为 19 路、面积计分、简单劫、禁自杀，最多 1000 手及 64 KiB。拟人档从官方 `rank_15k`、`rank_8k`、`rank_2k` 的 `humanPolicy` 按合法落子的权重抽样，64 visits 的常规搜索只决定是否停着（仅第一推荐为停着才停）。挑战按常规搜索 256 visits；旧 `fast` / `standard` 仍按 128 / 256 visits。档位模拟人类落子分布，不是棋力认证。
 - 失败返回 JSON `{code,message}`。400 `INVALID_REQUEST` / `INVALID_HISTORY`，403 `FORBIDDEN`，413 `BODY_TOO_LARGE`，415 `UNSUPPORTED_MEDIA_TYPE`；引擎侧 429 `ENGINE_BUSY`、502 `ENGINE_RESULT_INVALID`、503 `ENGINE_UNAVAILABLE` / `HUMAN_MODEL_UNAVAILABLE`、504 `ENGINE_TIMEOUT`。客户端断连会取消；正在取消的搜索仍占用唯一槽位，直到收到最终回包或回收进程。
-- `/api/games` 同源 API：`GET` 按 `filter=active|finished|archived`、`limit`（1–100）、`offset` 分页，默认 `active` / `20` / `0`，返回 `{games,total}`（重复读取变化中的列表时分页不是固定快照）；`POST {playerColor,level}` 创建空盘，返回 `201` 与完整记录，初始修订号为 0。档位只接受 `beginner` / `practice` / `advanced` / `challenge`。
+- `/api/games` 同源 API：`GET` 按 `filter=active|finished|archived`、`limit`（1–100）、`offset` 分页，默认 `active` / `20` / `0`，返回 `{games,total}`（重复读取变化中的列表时分页不是固定快照）；`POST {playerColor,level}` 创建棋局，另可传不可变的开局 `setup`；返回 `201` 与完整记录，初始修订号为 0。档位只接受 `beginner` / `practice` / `advanced` / `challenge`。
 - `/api/games/:id`：`GET` 返回完整记录；`PUT {revision,snapshot}` 替换快照；`PATCH {revision,title?,archived?}` 改名或归档/撤销归档（至少一个字段，标题最多 120 字符，不允许空标题）。写成功返回修订号递增后的记录，过期修订号返回 `409 REVISION_CONFLICT`，不存在返回 `404 NOT_FOUND`；数据库不可用返回 `503 GAMES_UNAVAILABLE`。记录字段为 `id,revision,title,archived,createdAt,updatedAt,playerColor,level,snapshot`。
-- 快照仅有 `{moves,dead,result}`：`moves` 与 KataGo API 格式相同；`result` 为 `null`、`resigned`（固定为玩家认输）或 `scored`。服务按规则重放，双停后才可标记整块死子及确认计分；不保存 AI 思考状态。前端会话是唯一提交者，先保存并确认玩家手，再请求引擎，AI 着手也由同一会话保存；KataGo API 不读写存档。
+- 快照仅有 `{moves,dead,result}`：`moves` 与 KataGo API 格式相同；`result` 为 `null`、`resigned`（固定为玩家认输）或 `scored`。服务按开局设置与规则重放，进入数子后才可标记整块死子及确认计分；不保存 AI 思考状态。前端会话是唯一提交者，先保存并确认玩家手，再请求引擎，AI 着手也由同一会话保存；KataGo API 不读写存档。
 - Node.js 24 下在 `code/` 运行 `npm run test:server`（模拟子进程和临时 SQLite 文件，无需 GPU）和 `npm run build:server`。若使用已有的原生引擎开发，可将可信可执行文件（包装脚本须用 `exec`）、模型路径和预期摘要分别设为 `KATAGO_BIN`、`KATAGO_MODEL`、`KATAGO_MODEL_SHA256`，再运行 `npm run start:server`；页面使用预先执行 `npm run build` 生成的 `dist/`。原生启用 Human SL 时另设 `KATAGO_HUMAN_MODEL`（引擎进程所见的文件路径）与 `KATAGO_HUMAN_MODEL_SHA256`。原生存档需设 `GAME_DB_PATH` 为可写目录中的 SQLite 文件绝对路径（建议在仓库外）；未配置时只禁用存档 API。默认仅监听 `127.0.0.1:18765`；若调整本机端口，设 `PORT`。
 
 ## 从哪里开始

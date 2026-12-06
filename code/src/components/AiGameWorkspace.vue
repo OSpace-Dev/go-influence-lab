@@ -17,6 +17,7 @@ import type { GameFilter, GameRecord } from '../api/gamesClient';
 import type { AiLevel } from '../api/katagoClient';
 import { useAiGame } from '../composables/useAiGame';
 import { useGameLibrary } from '../composables/useGameLibrary';
+import { DEFAULT_AI_SETUP, HANDICAP_OPTIONS, KOMI_OPTIONS, type AiGameSetup } from '../domain/aiGameRules';
 import type { Color } from '../domain/board';
 import { createBoard, formatCoordinate } from '../domain/board';
 import { calculateInfluence, calculateMoveDelta } from '../domain/influence';
@@ -41,6 +42,8 @@ import AreaScorePanel from './AreaScorePanel.vue';
 import ForceBalancePanel from './ForceBalancePanel.vue';
 import GameLibraryPanel from './GameLibraryPanel.vue';
 import GoBoard from './GoBoard.vue';
+import StatusNotice from './StatusNotice.vue';
+import SuggestionPanel from './SuggestionPanel.vue';
 
 const props = defineProps<{
   fitHeight: boolean;
@@ -76,6 +79,8 @@ const ai = useAiGame({
 /** 新局表单草稿（与当前已打开棋局解耦，改草稿不会改动或覆盖已打开的棋局）。 */
 const newGameColor = shallowRef<Color>('black');
 const newGameLevel = shallowRef<AiLevel>('practice');
+const newGameHandicap = shallowRef<AiGameSetup['handicap']>(DEFAULT_AI_SETUP.handicap);
+const newGameKomi = shallowRef<AiGameSetup['komi']>(DEFAULT_AI_SETUP.komi);
 let newGameLevelExplicit = false;
 
 /** 正在载入的目标棋局 ID（供列表按钮展示载入态）。 */
@@ -143,8 +148,8 @@ const DISPLAY_OPTIONS = [
 ] as const satisfies readonly { value: DisplayMode; label: string }[];
 
 const COLOR_OPTIONS = [
-  { value: 'black', label: '我执黑先' },
-  { value: 'white', label: '我执白后' },
+  { value: 'black', label: '我执黑' },
+  { value: 'white', label: '我执白' },
 ] as const satisfies readonly { value: Color; label: string }[];
 
 /** 认输二次确认。 */
@@ -152,6 +157,15 @@ const confirmingResign = shallowRef(false);
 const confirmResignRef = useTemplateRef<HTMLButtonElement>('confirmResignRef');
 
 const hasActiveGame = computed(() => ai.activeRecord.value !== null);
+/**
+ * 指导建议在棋盘上的标记点：**纯显示**，由 `SuggestionPanel` 的通知驱动。
+ * 它不参与落子判定；玩家要照做仍是自己点那个交叉点。
+ */
+const suggestedPoint = shallowRef<number | null>(null);
+
+function onSuggestedMove(move: number | null): void {
+  suggestedPoint.value = move;
+}
 const currentLevelOption = computed(() => getAiLevelOption(ai.level.value));
 const newGameLevelOption = computed(() => getAiLevelOption(newGameLevel.value));
 const isEngineReady = computed(() => ai.engineStatus.value === 'ready');
@@ -164,17 +178,17 @@ function isLevelOptionDisabled(optionLevel: AiLevel): boolean {
 }
 
 /** 本地交互提示（例如非法点提示、进入数子提示）。 */
-const localNotice = shallowRef('');
-const localNoticeIsError = shallowRef(false);
+const notice = shallowRef('');
+const noticeTone = shallowRef<'error' | 'info' | 'success'>('info');
 
-function setLocalNotice(text: string, isError = false): void {
-  localNotice.value = text;
-  localNoticeIsError.value = isError;
+function setNotice(text: string, tone: 'error' | 'info' | 'success' = 'info'): void {
+  notice.value = text;
+  noticeTone.value = tone;
 }
 
-function clearLocalNotice(): void {
-  localNotice.value = '';
-  localNoticeIsError.value = false;
+function clearNotice(): void {
+  notice.value = '';
+  noticeTone.value = 'info';
 }
 
 const influence = computed(() => calculateInfluence(ai.board.value));
@@ -285,7 +299,7 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
   if (ai.phase.value === 'finished') {
     return {
       tone: 'done',
-      title: '双方连续停着 · 待确认数子',
+      title: ai.scoringReason.value === 'ai-pass-streak' ? 'KataGo 连续三回合停着 · 待数子' : '双方连续停着 · 待数子',
       detail: '请在棋盘上点击死子并在右侧确认计分，死子标记会自动保存为草稿。',
     };
   }
@@ -357,7 +371,7 @@ const statusBanner = computed<Readonly<{ tone: StatusTone; title: string; detail
       title: `轮到你（执${sideText}）`,
       detail:
         ai.actionCount.value === 0
-          ? '19 路空盘黑先，点击任意交叉点落子。'
+          ? '请选择落点。'
           : `最近一步：${actionLabel(ai.lastAction.value)}`,
     };
   }
@@ -419,7 +433,7 @@ const boardHint = computed(() => {
   if (ai.aiTurnStatus.value === 'error') {
     return 'KataGo 应手中断：当前盘面已保存，请点击「重试应手」或「悔棋」。';
   }
-  return '人机对局：左键落子（自动保存），右键悔棋到你上一手之前；两停后手动标死数子。';
+  return '左键落子，右键悔棋。进入数子后可标记死子并确认。';
 });
 
 const boardAriaHint = computed(() => {
@@ -445,98 +459,94 @@ function onBoardPlace(index: number): void {
   const outcome = ai.place(index);
   if (!outcome.ok) {
     if (outcome.reason === 'no-game') {
-      setLocalNotice('请先在右侧点击「新开一局」或从「我的棋局」打开一盘棋。', true);
+      setNotice('请先在右侧点击「新开一局」或从「我的棋局」打开一盘棋。', 'error');
       return;
     }
     if (outcome.reason === 'conflict') {
-      setLocalNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', true);
+      setNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', 'error');
       return;
     }
     if (outcome.reason === 'save-blocked') {
-      setLocalNotice('上一步尚未确认保存，请等待保存完成或点击「重试保存」。', true);
+      setNotice('上一步尚未确认保存，请等待保存完成或点击「重试保存」。', 'error');
       return;
     }
     if (outcome.reason === 'locked') {
-      setLocalNotice('KataGo 正在思考或当前未轮到你，棋盘已锁定。', true);
+      setNotice('KataGo 正在思考或当前未轮到你，棋盘已锁定。', 'error');
       return;
     }
     if (outcome.reason === 'engine-unavailable') {
-      setLocalNotice('本地 KataGo 服务未就绪，暂时无法落子。', true);
+      setNotice('本地 KataGo 服务未就绪，暂时无法落子。', 'error');
       return;
     }
     if (outcome.reason === 'level-unavailable') {
-      setLocalNotice(
+      setNotice(
         `当前「${currentLevelOption.value.label}」档位依赖的拟人模型未就绪，请重新检查服务或另开「挑战」新局。`,
-        true,
+        'error',
       );
       return;
     }
     if (outcome.reason === 'resigned') {
-      setLocalNotice('本局已认输结束，可浏览盘面或另开新局。', true);
+      setNotice('本局已认输结束，可浏览盘面或另开新局。', 'error');
       return;
     }
-    setLocalNotice(failureMessage(outcome.reason, index), true);
+    setNotice(failureMessage(outcome.reason, index), 'error');
     return;
   }
   confirmingResign.value = false;
-  clearLocalNotice();
+  clearNotice();
 }
 
 function onPass(): void {
   const outcome = ai.pass();
   if (!outcome.ok) {
     if (outcome.reason === 'no-game') {
-      setLocalNotice('请先新建或打开一盘棋。', true);
+      setNotice('请先新建或打开一盘棋。', 'error');
       return;
     }
     if (outcome.reason === 'conflict') {
-      setLocalNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', true);
+      setNotice('这盘棋已在其他标签页更新，请先点击「重新载入」。', 'error');
       return;
     }
     if (outcome.reason === 'save-blocked') {
-      setLocalNotice('当前保存未完成，暂不可停一手。', true);
+      setNotice('当前保存未完成，暂不可停一手。', 'error');
       return;
     }
     if (outcome.reason === 'locked') {
-      setLocalNotice('当前轮到 KataGo，暂不可停一手。', true);
+      setNotice('当前轮到 KataGo，暂不可停一手。', 'error');
       return;
     }
     if (outcome.reason === 'engine-unavailable') {
-      setLocalNotice('本地 KataGo 服务未就绪，暂不可停一手。', true);
+      setNotice('本地 KataGo 服务未就绪，暂不可停一手。', 'error');
       return;
     }
     if (outcome.reason === 'level-unavailable') {
-      setLocalNotice(
+      setNotice(
         `当前「${currentLevelOption.value.label}」档位依赖的拟人模型未就绪，暂不可停一手。`,
-        true,
+        'error',
       );
       return;
     }
     if (outcome.reason === 'resigned') {
-      setLocalNotice('本局已认输结束。', true);
+      setNotice('本局已认输结束。', 'error');
       return;
     }
-    setLocalNotice(failureMessage(outcome.reason), true);
+    setNotice(failureMessage(outcome.reason), 'error');
     return;
   }
   confirmingResign.value = false;
-  if (ai.phase.value === 'finished') {
-    setLocalNotice('双方已连续停着，进入数子阶段：请在棋盘上点击死子并在右侧确认计分。', false);
-    return;
-  }
-  clearLocalNotice();
+  if (ai.phase.value !== 'finished') clearNotice();
 }
 
 function onUndo(): void {
   if (!ai.canUndo.value) {
-    if (hasActiveGame.value && ai.playerColor.value === 'white' && ai.actionCount.value <= 1) {
-      setLocalNotice('AI 执黑先手第 1 手之前尚无你的落子，无法悔棋。', false);
+    if (hasActiveGame.value && ai.actionCount.value <= 1) {
+      setNotice('暂无可撤销的玩家着手。', 'info');
     }
     return;
   }
   ai.undo();
   confirmingResign.value = false;
-  clearLocalNotice();
+  clearNotice();
 }
 
 function onToggleDead(index: number): void {
@@ -545,29 +555,29 @@ function onToggleDead(index: number): void {
   }
   const color = ai.board.value[index] ?? null;
   if (color === null) {
-    setLocalNotice(`${formatCoordinate(index)} 是空点，只能标记棋子。`, true);
+    setNotice(`${formatCoordinate(index)} 是空点，只能标记棋子。`, 'error');
     return;
   }
   if (!ai.toggleDead(index)) {
-    setLocalNotice('当前不能标记死子。', true);
+    setNotice('当前不能标记死子。', 'error');
     return;
   }
-  clearLocalNotice();
+  clearNotice();
 }
 
 function onConfirmScore(): void {
   if (!ai.confirmScoring()) {
-    setLocalNotice('只有双方连续停着后才能确认计分。', true);
+    setNotice('当前不能确认计分。', 'error');
     return;
   }
-  clearLocalNotice();
+  clearNotice();
 }
 
 function onReopenScore(): void {
   if (!ai.reopenScoring()) {
     return;
   }
-  clearLocalNotice();
+  clearNotice();
 }
 
 function requestResign(): void {
@@ -585,7 +595,7 @@ function cancelResign(): void {
 function confirmResign(): void {
   confirmingResign.value = false;
   if (ai.resign()) {
-    clearLocalNotice();
+    clearNotice();
   }
 }
 
@@ -603,13 +613,14 @@ async function onCreateNewGame(): Promise<void> {
   }
   confirmingResign.value = false;
   editingActiveTitle.value = false;
-  clearLocalNotice();
+  clearNotice();
   const created = await ai.createNewGame({
     playerColor: newGameColor.value,
     level: newGameLevel.value,
+    setup: { handicap: newGameHandicap.value, komi: newGameKomi.value },
   });
   if (created !== null) {
-    setLocalNotice(`已新建棋局「${created.title}」，原有棋局不受影响。`, false);
+    setNotice(`已新建棋局「${created.title}」，原有棋局不受影响。`, 'info');
     void nextTick(() => boardRef.value?.focusBoard());
   }
 }
@@ -620,7 +631,7 @@ async function onOpenGame(id: string): Promise<void> {
   }
   confirmingResign.value = false;
   editingActiveTitle.value = false;
-  clearLocalNotice();
+  clearNotice();
   loadingGameId.value = id;
   try {
     const opened = await ai.openGame(id);
@@ -645,18 +656,18 @@ async function onContinueRecent(): Promise<void> {
 async function onReloadGame(): Promise<void> {
   confirmingResign.value = false;
   editingActiveTitle.value = false;
-  clearLocalNotice();
+  clearNotice();
   const reloaded = await ai.reloadGame();
   if (reloaded !== null) {
-    setLocalNotice(`已重新载入最新进度（rev ${reloaded.revision}）。`, false);
+    setNotice(`已重新载入最新进度（rev ${reloaded.revision}）。`, 'info');
   }
 }
 
 async function onRetrySave(): Promise<void> {
-  clearLocalNotice();
+  clearNotice();
   const ok = await ai.retrySave();
   if (ok) {
-    setLocalNotice('棋局进度已重新保存成功。', false);
+    setNotice('棋局进度已重新保存成功。', 'info');
   }
 }
 
@@ -685,7 +696,7 @@ async function submitActiveTitleEdit(): Promise<void> {
   }
   const updated = await ai.renameActiveGame(trimmed);
   if (updated !== null) {
-    setLocalNotice(`已重命名为「${updated.title}」。`, false);
+    setNotice(`已重命名为「${updated.title}」。`, 'info');
   }
 }
 
@@ -693,7 +704,7 @@ async function onToggleActiveArchive(): Promise<void> {
   const nextArchived = !ai.gameArchived.value;
   const updated = await ai.setActiveArchived(nextArchived);
   if (updated !== null) {
-    setLocalNotice(nextArchived ? '已归档当前棋局（随时可恢复）。' : '已从归档恢复当前棋局。', false);
+    setNotice(nextArchived ? '已归档当前棋局（随时可恢复）。' : '已从归档恢复当前棋局。', 'info');
     void library.refresh();
   }
 }
@@ -725,12 +736,12 @@ function onLibraryRefresh(): void {
 }
 
 function onRetryMove(): void {
-  clearLocalNotice();
+  clearNotice();
   void ai.retryMove();
 }
 
 function onRetryHealth(): void {
-  clearLocalNotice();
+  clearNotice();
   void ai.checkHealth();
 }
 
@@ -756,7 +767,7 @@ watch(
   () => ai.phase.value,
   (nextPhase, prevPhase) => {
     if (nextPhase === 'finished' && prevPhase === 'playing') {
-      setLocalNotice('双方已连续停着，进入数子阶段：请在棋盘上点击死子并在右侧确认计分。', false);
+      setNotice('已进入数子，请标记死子并确认比分。', 'info');
     }
   },
 );
@@ -781,7 +792,7 @@ watch(
 
         <div class="ai-topbar__title-wrap">
           <h1 class="ai-topbar__title">人机对局</h1>
-          <span class="ai-topbar__sub">19 路 · KataGo 本地引擎 · 白贴 7.5</span>
+          <span class="ai-topbar__sub">19 路 · KataGo 本地引擎</span>
         </div>
       </div>
 
@@ -958,24 +969,10 @@ watch(
           </div>
         </div>
 
-        <!-- 本地交互错误 / 阶段转折提示 -->
-        <p
-          v-if="localNotice"
-          class="ai-notice"
-          :class="{ 'ai-notice--error': localNoticeIsError }"
-          :role="localNoticeIsError ? 'alert' : 'status'"
-          aria-live="polite"
-        >
-          <span>{{ localNotice }}</span>
-          <button
-            type="button"
-            class="ai-notice__close"
-            aria-label="关闭提示"
-            @click="clearLocalNotice"
-          >
-            ✕
-          </button>
-        </p>
+        <!-- 提示槽：固定高度，不推棋盘 -->
+        <div class="ai-notice-slot">
+          <StatusNotice :text="notice" :tone="noticeTone" @dismiss="clearNotice" />
+        </div>
 
         <div class="ai-stage__board">
           <GoBoard
@@ -995,6 +992,7 @@ watch(
             :stone-style="props.stoneStyle"
             :hint="boardHint"
             :aria-hint="boardAriaHint"
+            :suggestion="suggestedPoint"
             @place="onBoardPlace"
             @undo="onUndo"
             @toggle-dead="onToggleDead"
@@ -1190,6 +1188,12 @@ watch(
 
             <dl class="metrics">
               <div class="metrics__item">
+                <dt class="metrics__label">本局设置</dt>
+                <dd class="metrics__value">
+                  {{ ai.setup.value.handicap === 0 ? '无让子' : `黑让 ${ai.setup.value.handicap} 子` }} · 白贴 {{ ai.setup.value.komi }}
+                </dd>
+              </div>
+              <div class="metrics__item">
                 <dt class="metrics__label">最近一步</dt>
                 <dd class="metrics__value">{{ recentActionText }}</dd>
               </div>
@@ -1211,6 +1215,19 @@ watch(
             </dl>
           </template>
         </section>
+
+        <!-- 指导棋：按需问一手参考，不落子、不停着、不存档 -->
+        <SuggestionPanel
+          v-if="hasActiveGame"
+          :moves="ai.moves.value"
+          :context="ai.moveContext.value"
+          :game-id="ai.activeGameId.value"
+          :phase="ai.phase.value"
+          :is-player-turn="ai.isPlayerTurn.value"
+          :board-locked="ai.isBoardLocked.value"
+          :engine-status="ai.engineStatus.value"
+          @suggested-move="onSuggestedMove"
+        />
 
         <!-- 2. 新开一局（独立记录，绝不覆盖旧局） -->
         <section class="card" aria-labelledby="ai-new-game-heading">
@@ -1239,6 +1256,22 @@ watch(
                 {{ option.label }}
               </button>
             </div>
+          </div>
+
+          <div class="field">
+            <label for="ai-handicap-select" class="field__label">让子</label>
+            <select id="ai-handicap-select" v-model="newGameHandicap" class="btn setup-select">
+              <option v-for="n in HANDICAP_OPTIONS" :key="n" :value="n">
+                {{ n === 0 ? '无让子（黑先）' : `黑方预置 ${n} 子（白先）` }}
+              </option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ai-komi-select" class="field__label">白方贴目（点）</label>
+            <select id="ai-komi-select" v-model="newGameKomi" class="btn setup-select">
+              <option v-for="n in KOMI_OPTIONS" :key="n" :value="n">{{ n }}</option>
+            </select>
+            <p class="field__desc">数子与引擎使用同一贴目，不另加让子补偿。</p>
           </div>
 
           <div class="field">
@@ -1706,38 +1739,11 @@ watch(
   gap: 6px;
 }
 
-.ai-notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px;
-  border: 1px solid var(--color-info-border);
-  border-left: 3.5px solid var(--color-info);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-  font-size: 12.5px;
-  font-weight: 550;
-  line-height: 1.45;
-}
-
-.ai-notice--error {
-  border-color: var(--color-danger-border);
-  border-left-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-strong);
-}
-
-.ai-notice__close {
+.ai-notice-slot {
+  display: grid;
   flex: none;
-  min-width: 26px;
-  min-height: 26px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
+  height: 26px;
+  min-width: 0;
 }
 
 .ai-inspector {
@@ -1964,6 +1970,12 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.setup-select {
+  width: 100%;
+  min-height: 44px;
+  text-align: start;
 }
 
 .field__label {

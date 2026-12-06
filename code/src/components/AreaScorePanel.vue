@@ -6,13 +6,12 @@
  * - 未确认不宣布胜负。对局中只给「按盘面几何的估算」，并明确说明不代表实地与胜负；
  *   终局手动标死并由玩家「确认计分」后才显示结论，且永久标注由玩家确认。
  * - 死子由玩家在棋盘上标记，本面板只读不写；返回修改死子要解除冻结。
- * - 提子数只展示、不参与计分（中国规则），贴目固定 7.5 并标出。
+ * - 提子数只展示、不参与计分（中国规则），贴目取本局设置并标出。
  */
 
 import { computed, shallowRef } from 'vue';
 
 import {
-  RULE_KOMI,
   formatPoints,
   verdictText,
   type AreaScore,
@@ -44,7 +43,7 @@ const isConfirmed = computed(() => props.phase === 'confirmed');
 function row(label: string, side: 'black' | 'white'): Readonly<{ label: string; value: string }> {
   const score = props.score[side];
   const komiPart =
-    side === 'white' ? ` + 贴 ${formatPoints(score.total - score.stones - score.territory)}` : '';
+    side === 'white' ? ` + 贴 ${formatPoints(props.score.komi)}` : '';
   return {
     label,
     value: `${formatPoints(score.stones)} 子 + ${formatPoints(score.territory)} 空${komiPart} = ${formatPoints(score.total)}`,
@@ -59,10 +58,10 @@ const whiteRow = computed(() => row('白', 'white'));
   <section class="score" aria-labelledby="score-heading">
     <div class="score__head">
       <h2 id="score-heading" class="score__title">中国数子法</h2>
-      <span class="score__komi">白贴 {{ formatPoints(RULE_KOMI) }}</span>
+      <span class="score__komi">白贴 {{ formatPoints(score.komi) }}</span>
     </div>
     <p class="score__meta">
-      活子 + 单色边界空点，贴目固定；提子数只展示、不计分。
+      活子 + 单色边界空点，白方加本局贴目；提子数只展示、不计分。
     </p>
 
     <!-- 对局中：折叠几何估算，不宣布胜负 -->
@@ -110,7 +109,7 @@ const whiteRow = computed(() => row('白', 'white'));
     <!-- 终局未确认：请玩家标死 -->
     <template v-if="isFinished">
       <p class="score__warning">
-        双方已连续停着，请在棋盘上点击整块死子（再点取消）。
+        对局已进入待确认数子，请在棋盘上点击整块死子（再点取消）。
         <strong>死活与双活由你判断</strong>，确认计分后结果冻结。
       </p>
       <p class="score__status" role="status">

@@ -32,6 +32,18 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(active, undefined, 'concurrent searches are not allowed');
   assert.deepEqual(query.analyzeTurns, [query.moves.length]);
   assert.equal(query.rules, 'chinese');
+  if (query.initialStones !== undefined) {
+    assert.equal(process.argv[2], 'handicap');
+    assert.equal(query.komi, 4.5);
+    assert.equal(query.initialPlayer, 'W');
+    assert.deepEqual(query.initialStones, [['B', 'Q16'], ['B', 'D4']]);
+    assert.equal(query.whiteHandicapBonus, '0');
+    assert.deepEqual(query.moves, query.moves.length === 0 ? [] : [
+      ['W', 'A19'], ['B', 'pass'], ['W', 'B19'], ['B', 'pass'], ['W', 'C19'],
+    ]);
+    finish(query, { moveInfos: [{ move: 'Q16', order: 0 }, { move: 'A1', order: 1 }] });
+    continue;
+  }
   assert.equal(query.komi, 7.5);
   assert.equal(query.initialPlayer, 'B');
   assert.equal(query.boardXSize, 19);

@@ -74,6 +74,11 @@ describe('katagoClient', () => {
     expect(capturedUrl).toBe('/api/katago/move');
     expect(JSON.parse(capturedBody)).toEqual({ moves: [72, null], level: 'beginner' });
 
+    const context = { setup: { handicap: 2, komi: 4.5 }, aiColor: 'black' } as const;
+    const signal = new AbortController().signal;
+    await adapter.requestMove([], 'challenge', signal, context); // White to play, black is the opponent AI.
+    expect(JSON.parse(capturedBody)).toEqual({ moves: [], level: 'challenge', ...context });
+
     const passAdapter = createKataGoAdapter(async () => jsonResponse({ move: null }, 200));
     expect(await passAdapter.requestMove([72], 'challenge')).toBeNull();
   });

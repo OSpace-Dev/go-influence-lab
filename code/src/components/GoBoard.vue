@@ -79,6 +79,11 @@ const props = defineProps<{
    * 点击仍会抛 `place`，由父级用自己的文案解释为什么现在不能落子。
    */
   readOnly?: boolean;
+  /**
+   * 指导建议的交叉点：只画一个虚线环，**不参与交互**。
+   * 建议点已被占用或序号非法时不画（避免画在一个有子的点上误导玩家）。
+   */
+  suggestion?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -342,6 +347,18 @@ const lastMoveRing = computed(() => {
     move !== null &&
     (props.numbers?.[move.index] ?? null) !== null
   );
+});
+
+/**
+ * 指导建议点：只提示「引擎推荐这里」，画成虚线环；
+ * 空点才有意义，被占用（或序号非法）时直接不画。
+ */
+const suggestionCenter = computed(() => {
+  const index = props.suggestion ?? null;
+  if (index === null || (props.board[index] ?? null) !== null) {
+    return null;
+  }
+  return CENTERS[index] ?? null;
 });
 
 function formatPointStatus(index: number): string {
@@ -811,6 +828,22 @@ defineExpose({ focusBoard });
             </text>
           </g>
 
+          <!-- 指导建议点：虚线环 + 中心点，仅作提示（点击仍由下面的热区正常落子） -->
+          <g v-if="suggestionCenter !== null" class="suggestion-mark" aria-hidden="true">
+            <circle
+              :cx="suggestionCenter.x"
+              :cy="suggestionCenter.y"
+              :r="STONE_RADIUS + 3.8"
+              class="suggestion-mark__ring"
+            />
+            <circle
+              :cx="suggestionCenter.x"
+              :cy="suggestionCenter.y"
+              r="2.6"
+              class="suggestion-mark__dot"
+            />
+          </g>
+
           <!-- 最近落子标记 -->
           <g v-if="lastMoveCenter !== null" class="last-move" aria-hidden="true">
             <circle
@@ -1116,6 +1149,30 @@ defineExpose({ focusBoard });
   fill: none;
   stroke: #d94c1a;
   stroke-width: 2.5;
+}
+
+/*
+ * 指导建议点：紫色虚线环 + 中心点。
+ * - 与最近落子的朱砂实线环、A/B 试下的圆角方框、势力菱点都不同形，不会混淆；
+ * - 紫在榧木暖黄底上对比足够，也与黑白棋子、青玉/靛蓝势力色相区分；
+ * - 只是提示，不拦截指针事件，点击照常落到 hit-area 上完成落子。
+ */
+.suggestion-mark {
+  color: #6b3fa0;
+  pointer-events: none;
+}
+
+.suggestion-mark__ring {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-dasharray: 3.6 2.8;
+  stroke-linecap: round;
+}
+
+.suggestion-mark__dot {
+  fill: currentcolor;
+  opacity: 0.9;
 }
 
 .stone--dead {

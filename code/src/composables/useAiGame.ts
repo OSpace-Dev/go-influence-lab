@@ -33,6 +33,9 @@ import {
   type AiLevel,
   type KataGoAdapter,
 } from '../api/katagoClient';
+import {
+  aiRuleSetup, DEFAULT_AI_SETUP, gameTurnColor, oppositeGameColor, type AiGameSetup, type AiMoveContext, type ScoringReason,
+} from '../domain/aiGameRules';
 import type { Board, Color, Move } from '../domain/board';
 import type { RuleAction } from '../domain/rules';
 import { defaultAiLevel, isAiLevelAvailable } from '../ui/aiLevels';
@@ -85,6 +88,16 @@ export interface UseAiGameOptions {
   onRecordSynced?: (record: GameRecord) => void;
 }
 
+export type NewAiGameOptions = Readonly<{ playerColor?: Color; level?: AiLevel; setup?: AiGameSetup }>;
+
+function ruleOpening(setup: AiGameSetup | undefined, playerColor: Color) {
+  return setup === undefined ? {} : {
+    setup: aiRuleSetup(setup),
+    komi: setup.komi,
+    autoPassColor: oppositeGameColor(playerColor),
+  };
+}
+
 export type AiGameSession = Readonly<{
   board: ComputedRef<Board>;
   numbers: ComputedRef<readonly (number | null)[]>;
@@ -98,6 +111,9 @@ export type AiGameSession = Readonly<{
   moves: ComputedRef<readonly (number | null)[]>;
   phase: ComputedRef<AiGamePhase>;
   rulePhase: ComputedRef<RulePhase>;
+  setup: ComputedRef<AiGameSetup>;
+  moveContext: ComputedRef<AiMoveContext | undefined>;
+  scoringReason: ComputedRef<ScoringReason | null>;
   dead: ComputedRef<ReadonlySet<number>>;
   deadCount: ComputedRef<number>;
   score: ComputedRef<AreaScore>;
@@ -144,7 +160,7 @@ export type AiGameSession = Readonly<{
   canReloadGame: ComputedRef<boolean>;
   // 动作
   checkHealth: () => Promise<void>;
-  createNewGame: (options?: Readonly<{ playerColor?: Color; level?: AiLevel }>) => Promise<GameRecord | null>;
+  createNewGame: (options?: NewAiGameOptions) => Promise<GameRecord | null>;
   openGame: (id: string) => Promise<GameRecord | null>;
   reloadGame: () => Promise<GameRecord | null>;
   closeGame: () => void;
@@ -156,7 +172,7 @@ export type AiGameSession = Readonly<{
   pass: () => AiMoveOutcome;
   undo: () => boolean;
   resign: () => boolean;
-  restart: (options?: Readonly<{ playerColor?: Color; level?: AiLevel }>) => void;
+  restart: (options?: NewAiGameOptions) => void;
   setLevel: (next: AiLevel) => void;
   retryMove: () => Promise<void>;
   toggleDead: (index: number) => boolean;
@@ -174,9 +190,11 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
   const gamesAdapter = options.gamesAdapter ?? createGamesAdapter();
   const persistenceEnabled = options.persistenceEnabled ?? true;
   const onRecordSynced = options.onRecordSynced;
-  const rule = useRuleGame();
-
   const playerColorState = shallowRef<Color>(options.initialPlayerColor ?? 'black');
+  // A missing setup on a stored record preserves legacy history semantics.
+  const setupState = shallowRef<AiGameSetup | undefined>(persistenceEnabled ? undefined : DEFAULT_AI_SETUP);
+  const rule = useRuleGame(ruleOpening(setupState.value, playerColorState.value));
+  const setup = computed(() => setupState.value ?? DEFAULT_AI_SETUP);
   const levelState = shallowRef<AiLevel>(options.initialLevel ?? 'practice');
   const humanReadyState = shallowRef(false);
   const engineStatusState = shallowRef<EngineStatus>('idle');
@@ -222,7 +240,9 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
   let lastFailedTriggerAi = false;
 
   const playerColor = computed(() => playerColorState.value);
-  const aiColor = computed<Color>(() => (playerColorState.value === 'black' ? 'white' : 'black'));
+  const aiColor = computed(() => oppositeGameColor(playerColorState.value));
+  const moveContext = computed(() => setupState.value === undefined ? undefined :
+    Object.freeze({ setup: setupState.value, aiColor: aiColor.value }));
   const level = computed(() => levelState.value);
   const humanReady = computed(() => humanReadyState.value);
   const isCurrentLevelAvailable = computed(() =>
@@ -299,18 +319,12 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
   );
 
   /**
-   * 最后一个玩家行动在历史中的下标；不存在（空盘或仅 AI 执黑先手第 1 手）返回 -1。
-   * 历史从黑先交替，偶数下标为黑、奇数下标为白。
+   * 最后一个玩家行动的下标；没有玩家行动则返回 -1。让子不占手数。
    */
   const lastPlayerActionIndex = computed(() => {
-    const count = moveHistoryState.value.length;
-    const targetParity = playerColorState.value === 'black' ? 0 : 1;
-    for (let i = count - 1; i >= 0; i -= 1) {
-      if (i % 2 === targetParity) {
-        return i;
-      }
-    }
-    return -1;
+    const last = moveHistoryState.value.length - 1;
+    if (last < 0) return -1;
+    return gameTurnColor(setup.value, last) === playerColorState.value ? last : last - 1;
   });
 
   const canUndo = computed(
@@ -453,10 +467,11 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
       moves: record.snapshot.moves,
       dead: record.snapshot.dead,
       confirmed: record.snapshot.result === 'scored',
-    });
+    }, ruleOpening(record.setup, record.playerColor));
     if (!restored) {
       return false;
     }
+    setupState.value = record.setup;
     playerColorState.value = record.playerColor;
     levelState.value = record.level;
     levelExplicitlySelected = true;
@@ -663,7 +678,7 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
     const snapshotLevel = levelState.value;
 
     try {
-      const reply = await adapter.requestMove(snapshotMoves, snapshotLevel, controller.signal);
+      const reply = await adapter.requestMove(snapshotMoves, snapshotLevel, controller.signal, moveContext.value);
 
       // 过期、换局或已取消的响应绝不落盘。
       if (
@@ -802,9 +817,10 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
   }
 
   async function createNewGame(
-    createOptions?: Readonly<{ playerColor?: Color; level?: AiLevel }>,
+    createOptions?: NewAiGameOptions,
   ): Promise<GameRecord | null> {
     const nextColor = createOptions?.playerColor ?? playerColorState.value;
+    const nextSetup = createOptions?.setup ?? DEFAULT_AI_SETUP;
     const requestedLevel = createOptions?.level ?? levelState.value;
     const effectiveLevel =
       engineStatusState.value === 'ready' && !isAiLevelAvailable(requestedLevel, humanReadyState.value)
@@ -812,7 +828,7 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
         : requestedLevel;
 
     if (!persistenceEnabled) {
-      restart({ playerColor: nextColor, level: effectiveLevel });
+      restart({ playerColor: nextColor, level: effectiveLevel, setup: nextSetup });
       return null;
     }
 
@@ -826,7 +842,7 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
 
     try {
       const created = await gamesAdapter.createGame(
-        { playerColor: nextColor, level: effectiveLevel },
+        { playerColor: nextColor, level: effectiveLevel, setup: nextSetup },
         controller.signal,
       );
       if (currentEpoch !== gameEpoch || controller.signal.aborted) {
@@ -835,7 +851,8 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
       activeLoadController = null;
       isCreatingGameState.value = false;
 
-      if (!applyRecordToBoard(created)) {
+      if (created.setup?.handicap !== nextSetup.handicap || created.setup.komi !== nextSetup.komi ||
+          !applyRecordToBoard(created)) {
         saveStatusState.value = 'error';
         saveErrorState.value = {
           code: 'INVALID_SNAPSHOT',
@@ -847,7 +864,7 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
 
       onRecordSynced?.(created);
 
-      // 玩家执白先手时，新建空局并成功拿到记录后立即触发 AI 黑第 1 手。
+      // 若按开局设置轮到 AI，记录创建成功后立即请求其第一手。
       if (shouldTriggerAiNow()) {
         void requestAiMoveInternal();
       }
@@ -934,7 +951,8 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
     isLoadingGameState.value = false;
     isCreatingGameState.value = false;
     resignedByState.value = null;
-    rule.clear();
+    setupState.value = persistenceEnabled ? undefined : DEFAULT_AI_SETUP;
+    rule.restore({ moves: [] }, ruleOpening(setupState.value, playerColorState.value));
     moveHistoryState.value = Object.freeze([]);
     saveStatusState.value = 'idle';
     saveErrorState.value = null;
@@ -1144,7 +1162,7 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
     return true;
   }
 
-  function restart(nextOptions?: Readonly<{ playerColor?: Color; level?: AiLevel }>): void {
+  function restart(nextOptions?: NewAiGameOptions): void {
     if (persistenceEnabled) {
       // 持久化模式下「重开/新局」必须新建独立记录，绝不覆盖旧局。
       void createNewGame(nextOptions);
@@ -1176,17 +1194,14 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
     }
 
     resignedByState.value = null;
-    rule.clear();
+    setupState.value = nextOptions?.setup ?? DEFAULT_AI_SETUP;
+    rule.restore({ moves: [] }, ruleOpening(setupState.value, playerColorState.value));
     moveHistoryState.value = Object.freeze([]);
     if (engineStatusState.value === 'ready' && isCurrentLevelAvailable.value) {
       errorInfoState.value = null;
     }
 
-    if (
-      engineStatusState.value === 'ready' &&
-      isCurrentLevelAvailable.value &&
-      playerColorState.value === 'white'
-    ) {
+    if (shouldTriggerAiNow()) {
       void requestAiMoveInternal();
     }
   }
@@ -1272,6 +1287,9 @@ export function useAiGame(options: UseAiGameOptions = {}): AiGameSession {
     moves,
     phase,
     rulePhase: rule.phase,
+    setup,
+    moveContext,
+    scoringReason: rule.scoringReason,
     dead: rule.dead,
     deadCount: rule.deadCount,
     score: rule.score,

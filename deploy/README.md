@@ -45,7 +45,7 @@ Compose 健康检查在容器内用 Node 内置 `http` 并显式带 `Host: 127.0
 
 - 默认卷为 `go-influence-katago_games`，挂在 `/data`；单实例使用，勿把卷同时给另一服务实例或放在网络文件系统上。镜像中的 `/data` 归容器 UID/GID `1000:1000`（权限 `0700`）；新空卷由 Docker 从镜像目录初始化。rootless 模式沿用 Docker 的 UID 映射和卷权限，不要把卷换成宿主目录后直接 `chown 1000`，也不要用 `chmod 777` 或 root 跑服务。旧卷/恢复卷需在同一 Docker context 用容器身份验证可写；如权限不符，保留旧卷并恢复到新卷。
 - 更新前做一致性备份并至少演练一次恢复。SQLite 使用 WAL；**不要直接复制正在使用的 `go.sqlite`**（最近提交可能仍在 `-wal` 中）。卷和备份都不进 Git、构建上下文或源码同步目标；用普通 `docker compose down` 保留卷，禁止 `down -v` 或清理该卷。
-- 启动时在事务中按 `PRAGMA user_version` 迁移；首版为 1（19 路、简单劫、中国数子、白贴 7.5）。不认识的版本或不可写的卷使存档 API 返回 `503 GAMES_UNAVAILABLE`，不影响静态或引擎。镜像回滚不倒退库结构；无存档功能的旧镜像会忽略该卷。若将来发生不兼容迁移，回旧镜像时用迁移前备份恢复到新卷，保留现卷，勿把新旧主文件和 WAL 混起来。
+- 启动时在事务中按 `PRAGMA user_version` 迁移。v1 为旧版无让子对局；v2 增加每局独立的初始让子和贴目，原有记录不重写着手或计分。不认识的版本或不可写的卷使存档 API 返回 `503 GAMES_UNAVAILABLE`，不影响静态或引擎。**回滚镜像不会降级棋局库**：v1 镜像不能读取 v2 库。需要回到 v1 时，将升级前的备份恢复到新卷并指定该卷，保留升级后的卷；不要把新旧主文件和 WAL 混起来。
 - 现有脚本健康门槛仅验证引擎和回环发布，不自动备份、校验或回滚存档。更新完另执行 `curl -fsS 'http://127.0.0.1:18765/api/games?filter=active&limit=1&offset=0'`（自定义端口按实际替换）。再从浏览器两盘交替续下并刷新，返回同一 ID 和修订；维护窗内确认容器重建后仍可恢复。健康或存档检查失败时分别排查模型和卷，不要删卷来重试。
 
 ### 一致性备份（服务可在线）
@@ -84,7 +84,7 @@ Compose 健康检查在容器内用 Node 内置 `http` 并显式带 `Host: 127.0
 
 ### 恢复到新卷（保留原卷）
 
-先选确认支持备份数据库版本的本地镜像；下面是数据库版本 1 的命令。把两处示例值改成实际镜像标签和备份文件；不要使用未知来源数据库。此步骤只准备新卷，不切换运行服务。
+先选确认支持备份数据库版本的本地镜像。下例支持 v1 或 v2 备份；如果目标镜像只支持 v1，把 `supported` 改成 `[1]`。把镜像和备份路径改成实际值；不要使用未知来源数据库。此步骤只准备新卷，不切换运行服务。
 
 ```bash
 (
@@ -105,8 +105,9 @@ Compose 健康检查在容器内用 Node 内置 `http` 并显式带 `Host: 127.0
       await pipeline(process.stdin, createWriteStream(path, { flags: "wx", mode: 0o600 }));
       const db = new DatabaseSync(path, { readOnly: true });
       try {
+        const supported = [1, 2];
         if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok" ||
-            db.prepare("PRAGMA user_version").get()?.user_version !== 1) throw new Error("Invalid or incompatible backup");
+            !supported.includes(db.prepare("PRAGMA user_version").get()?.user_version)) throw new Error("Invalid or incompatible backup");
         console.log(db.prepare("SELECT count(*) AS games FROM games").get());
       } finally { db.close(); }
     ' <"$backup_file"

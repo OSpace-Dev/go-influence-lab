@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { historyScoringReason, oppositeGameColor, type AiGameSetup } from '../src/domain/aiGameRules';
 import { POINT_COUNT, type Color } from '../src/domain/board';
 import { collectGroup } from '../src/domain/rules';
 import { ServiceError } from './errors';
-import { GAME_LEVELS, GameStore, type GameFilter, type GameLevel, type GameSnapshot } from './game-store';
-import { MAX_MOVES, replayHistory } from './protocol';
+import { GAME_LEVELS, GameStore, type GameFilter, type GameLevel, type GameRecord, type GameSnapshot } from './game-store';
+import { aiSetupSchema, MAX_MOVES, replayHistory } from './protocol';
 
 const prefix = '/api/games';
 const pointSchema = { type: 'integer', minimum: 0, maximum: POINT_COUNT - 1 };
@@ -23,10 +24,11 @@ export async function requireJson(req: FastifyRequest): Promise<void> {
   }
 }
 
-function validateSnapshot(snapshot: GameSnapshot): void {
-  const position = replayHistory(snapshot.moves);
+function validateSnapshot(snapshot: GameSnapshot, { setup, playerColor }: GameRecord): void {
+  const aiColor = oppositeGameColor(playerColor);
+  const position = replayHistory(snapshot.moves, setup, aiColor);
   if (!position) throw new ServiceError('INVALID_HISTORY');
-  const scoring = position.consecutivePasses === 2;
+  const scoring = historyScoringReason(snapshot.moves, setup, aiColor) !== null;
   if ((scoring && snapshot.result === 'resigned') || (!scoring && (snapshot.result === 'scored' || snapshot.dead.length !== 0))) {
     throw new ServiceError('INVALID_HISTORY');
   }
@@ -80,14 +82,14 @@ export function registerGameRoutes(app: FastifyInstance, path?: string): void {
     return withStore((db) => db.list(query.filter ?? 'active', limit, offset));
   });
 
-  app.post<{ Body: { playerColor: Color; level: GameLevel } }>(prefix, {
+  app.post<{ Body: { playerColor: Color; level: GameLevel; setup?: AiGameSetup } }>(prefix, {
     onRequest: requireJson,
     schema: { body: {
       type: 'object', required: ['playerColor', 'level'], additionalProperties: false,
-      properties: { playerColor: { enum: ['black', 'white'] }, level: { enum: GAME_LEVELS } },
+      properties: { playerColor: { enum: ['black', 'white'] }, level: { enum: GAME_LEVELS }, setup: aiSetupSchema },
     } },
   }, async ({ body }, reply) => {
-    const record = withStore((db) => db.create(body.playerColor, body.level));
+    const record = withStore((db) => db.create(body.playerColor, body.level, body.setup));
     return reply.code(201).send(record);
   });
 
@@ -102,7 +104,9 @@ export function registerGameRoutes(app: FastifyInstance, path?: string): void {
       properties: { revision: revisionSchema, snapshot: snapshotSchema },
     } },
   }, async ({ params, body }) => withStore((db) => {
-    validateSnapshot(body.snapshot);
+    const record = db.get(params.id);
+    if (record.revision !== body.revision) throw new ServiceError('REVISION_CONFLICT');
+    validateSnapshot(body.snapshot, record);
     return db.save(params.id, body.revision, body.snapshot);
   }));
 

@@ -3,13 +3,14 @@
  *
  * 契约：
  * - `GET /api/games?filter=active|finished|archived&limit=...&offset=...` -> `{ games: GameRecord[], total: number }`
- * - `POST /api/games` body `{ playerColor, level }` -> `201 GameRecord`
+ * - `POST /api/games` body `{ playerColor, level, setup? }` -> `201 GameRecord`
  * - `GET /api/games/:id` -> `GameRecord`
  * - `PUT /api/games/:id` body `{ revision, snapshot }` -> `GameRecord`
  * - `PATCH /api/games/:id` body `{ revision, title?, archived? }` -> `GameRecord`
  * - `409` 表示修订冲突（其他标签页已写入更新版本），不得静默覆盖。
  */
 
+import { isAiGameSetup, type AiGameSetup } from '../domain/aiGameRules';
 import { POINT_COUNT, type Color } from '../domain/board';
 import { isAbortError, type AiLevel } from './katagoClient';
 
@@ -32,6 +33,8 @@ export type GameRecord = Readonly<{
   updatedAt: string;
   playerColor: Color;
   level: AiLevel;
+  /** Omitted for legacy records; their history only ends on a double pass. */
+  setup?: AiGameSetup;
   snapshot: GameSnapshot;
 }>;
 
@@ -49,6 +52,8 @@ export type ListGamesParams = Readonly<{
 export type CreateGameInput = Readonly<{
   playerColor: Color;
   level: AiLevel;
+  /** New clients send even the default setup; omission is reserved for legacy play. */
+  setup?: AiGameSetup;
 }>;
 
 export type UpdateGameMetaInput = Readonly<{
@@ -162,6 +167,8 @@ function parseGameRecord(value: unknown): GameRecord | null {
   if (typeof value.level !== 'string' || !VALID_LEVELS.has(value.level)) {
     return null;
   }
+  const setup = value.setup;
+  if (setup !== undefined && !isAiGameSetup(setup)) return null;
   const snapshot = parseSnapshot(value.snapshot);
   if (snapshot === null) {
     return null;
@@ -175,6 +182,7 @@ function parseGameRecord(value: unknown): GameRecord | null {
     updatedAt: value.updatedAt,
     playerColor: value.playerColor as Color,
     level: value.level as AiLevel,
+    ...(setup === undefined ? {} : { setup: Object.freeze({ handicap: setup.handicap, komi: setup.komi }) }),
     snapshot,
   });
 }
@@ -352,6 +360,7 @@ export function createGamesAdapter(
       body: JSON.stringify({
         playerColor: input.playerColor,
         level: input.level,
+        setup: input.setup,
       }),
     };
     if (signal !== undefined) {

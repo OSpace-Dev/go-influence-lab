@@ -1,5 +1,7 @@
 import { BOARD_SIZE, POINT_COUNT, type Board, type Color } from './board';
 
+export const DEFAULT_KOMI = 7.5;
+
 type SideScore = { stones: number; territory: number; total: number };
 
 /**

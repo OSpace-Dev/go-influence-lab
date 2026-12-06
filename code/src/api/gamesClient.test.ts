@@ -58,6 +58,18 @@ describe('gamesClient', () => {
     expect(result.revision).toBe(0);
   });
 
+  it('POST 传入开局设置，读取时保留新局设置并校验无效响应', async () => {
+    const setup = { handicap: 5, komi: 4.5 } as const;
+    const input = { playerColor: 'white', level: 'challenge', setup } as const;
+    const adapter = createGamesAdapter(async (_url, request) => {
+      expect(JSON.parse(String(request?.body))).toEqual(input);
+      return jsonResponse(makeRecord({ ...input, snapshot: { moves: [], dead: [], result: null } }), 201);
+    });
+    expect((await adapter.createGame(input)).setup).toEqual(setup);
+    const bad = createGamesAdapter(async () => jsonResponse({ ...makeRecord(), setup: { handicap: 1, komi: 4.5 } }));
+    await expect(bad.getGame('game-1')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('PUT /api/games/:id 发送 revision 与 snapshot；409 标记为修订冲突', async () => {
     let capturedMethod = '';
     let capturedUrl = '';

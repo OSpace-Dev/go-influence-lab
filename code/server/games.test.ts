@@ -36,8 +36,8 @@ function setup(path: string | null = dbPath, staticRoot?: string) {
   const get = (url = prefix) => app.inject({ url, headers });
   const send = (method: 'POST' | 'PUT' | 'PATCH', url: string, payload: object | string,
     override: Record<string, string> = {}) => app.inject({ method, url, payload, headers: { ...headers, ...override } });
-  const create = async (playerColor = 'black', level = 'challenge') => {
-    const response = await send('POST', prefix, { playerColor, level });
+  const create = async (playerColor = 'black', level = 'challenge', setup?: GameRecord['setup']) => {
+    const response = await send('POST', prefix, { playerColor, level, setup });
     expect(response.statusCode, response.body).toBe(201);
     expect(response.headers['cache-control']).toBe('no-store');
     return response.json<GameRecord>();
@@ -79,7 +79,7 @@ describe('SQLite game archive API', () => {
     const backupPath = join(directory, 'backup.sqlite');
     const source = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      expect(source.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+      expect(source.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
       expect(source.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
       await backup(source, backupPath);
     } finally {
@@ -92,6 +92,46 @@ describe('SQLite game archive API', () => {
       expect(record(await reopened.get(`${prefix}/${b.id}`))).toEqual(b);
       await reopened.close();
     }
+  });
+
+  it('persists immutable setup and scores only legal play through the third genuine AI pass', async () => {
+    const api = setup();
+    const opening = { handicap: 2, komi: 4.5 } as const;
+    const game = await api.create('white', 'challenge', opening);
+    expect(game).toMatchObject({ setup: opening, snapshot: empty });
+    const moves = [0, null, 1, null, 2, null];
+    failure(await api.save(game.id, 0, { ...empty, moves: [72] }), 400, 'INVALID_HISTORY');
+    failure(await api.save(game.id, 0, { moves: moves.slice(0, -1), dead: [72], result: 'scored' }), 400, 'INVALID_HISTORY');
+    failure(await api.save(game.id, 0, { ...empty, moves: [...moves, 3] }), 400, 'INVALID_HISTORY');
+    failure(await api.save(game.id, 0, { ...empty, moves, result: 'resigned' }), 400, 'INVALID_HISTORY');
+    const draft = { ...empty, moves, dead: [72] }; // A setup stone can be marked like any other stone.
+    expect(record(await api.save(game.id, 0, draft)).snapshot).toEqual(draft);
+    const scored = { ...draft, result: 'scored' } as const;
+    expect(record(await api.save(game.id, 1, scored)).snapshot).toEqual(scored);
+    failure(await api.patch(game.id, 2, { setup: { handicap: 0, komi: 7.5 } }), 400, 'INVALID_REQUEST');
+    await api.close();
+    const reopened = setup();
+    expect(record(await reopened.get(`${prefix}/${game.id}`))).toMatchObject({ setup: opening, snapshot: scored });
+  });
+
+  it('migrates a v1 archive without applying three-pass scoring to existing histories', async () => {
+    const previous = setup();
+    const game = await previous.create('white');
+    const snapshot = { ...empty, moves: [null, 0, null, 1, null, 2] };
+    record(await previous.save(game.id, 0, snapshot));
+    await previous.close();
+    const db = new DatabaseSync(dbPath);
+    try {
+      // Reconstruct the v1 schema: same tables and indices, without the nullable setup column.
+      db.exec('ALTER TABLE games DROP COLUMN setup; PRAGMA user_version = 1');
+    } finally {
+      db.close();
+    }
+    const migrated = setup();
+    const restored = record(await migrated.get(`${prefix}/${game.id}`));
+    expect(restored).not.toHaveProperty('setup');
+    expect(restored.snapshot).toEqual(snapshot);
+    expect(record(await migrated.save(game.id, restored.revision, { ...snapshot, moves: [...snapshot.moves, 3] })).revision).toBe(2);
   });
 
   it('uses stable pagination, with disjoint active, finished, and archived filters', async () => {
@@ -190,6 +230,10 @@ describe('SQLite game archive API', () => {
       failure(await api.get(`${prefix}?${query}`), 400, 'INVALID_REQUEST');
     }
     failure(await api.send('POST', prefix, { ...valid, level: 'fast' }), 400, 'INVALID_REQUEST');
+    for (const setup of [null, {}, { handicap: 1, komi: 7.5 }, { handicap: 2, komi: '4.5' },
+      { handicap: 10, komi: 4.5 }, { handicap: 0, komi: 4.7 }]) {
+      failure(await api.send('POST', prefix, { ...valid, setup }), 400, 'INVALID_REQUEST');
+    }
     failure(await api.send('POST', prefix, { ...valid, id: 'override' }), 400, 'INVALID_REQUEST');
     for (const snapshot of [
       { ...empty, moves: ['0'] }, { ...empty, moves: [361] }, { ...empty, moves: Array(1001).fill(0) },
@@ -223,7 +267,7 @@ describe('SQLite game archive API', () => {
     await mkdir(staticRoot);
     await writeFile(join(staticRoot, 'index.html'), '<h1>Board</h1>');
     const newer = new DatabaseSync(dbPath);
-    newer.exec('PRAGMA user_version = 2');
+    newer.exec('PRAGMA user_version = 3');
     newer.close();
     for (const path of [null, join(directory, 'missing', 'go.sqlite'), dbPath]) {
       const api = setup(path, staticRoot);
@@ -236,6 +280,6 @@ describe('SQLite game archive API', () => {
       await api.close();
     }
     const untouched = new DatabaseSync(dbPath, { readOnly: true });
-    try { expect(untouched.prepare('PRAGMA user_version').get()?.user_version).toBe(2); } finally { untouched.close(); }
+    try { expect(untouched.prepare('PRAGMA user_version').get()?.user_version).toBe(3); } finally { untouched.close(); }
   });
 });

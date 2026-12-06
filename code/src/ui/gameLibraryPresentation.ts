@@ -4,6 +4,7 @@
  */
 
 import type { GameFilter, GameRecord } from '../api/gamesClient';
+import { gameTurnColor, historyScoringReason, oppositeGameColor } from '../domain/aiGameRules';
 import { getAiLevelOption } from './aiLevels';
 
 export const GAME_FILTER_OPTIONS = [
@@ -20,15 +21,14 @@ export function isScoringDraft(record: GameRecord): boolean {
   if (record.snapshot.result !== null) {
     return false;
   }
-  const moves = record.snapshot.moves;
-  return moves.length >= 2 && moves[moves.length - 1] === null && moves[moves.length - 2] === null;
+  return historyScoringReason(record.snapshot.moves, record.setup, oppositeGameColor(record.playerColor)) !== null;
 }
 
 export function isAiTurnInRecord(record: GameRecord): boolean {
   if (isGameFinished(record) || isScoringDraft(record)) {
     return false;
   }
-  const nextColor = record.snapshot.moves.length % 2 === 0 ? 'black' : 'white';
+  const nextColor = gameTurnColor(record.setup, record.snapshot.moves.length);
   return nextColor !== record.playerColor;
 }
 

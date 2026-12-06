@@ -14,7 +14,7 @@ import { calculateAreaScore } from '../domain/scoring';
 import type { Color } from '../domain/board';
 
 /** 规则对局固定贴目：白贴 7.5 点（首版不可调，界面需标注）。 */
-export const RULE_KOMI = 7.5;
+export { DEFAULT_KOMI as RULE_KOMI } from '../domain/scoring';
 
 /** 对局阶段：进行中 / 连续两次停着待确认 / 已确认计分。 */
 export type RulePhase = 'playing' | 'finished' | 'confirmed';

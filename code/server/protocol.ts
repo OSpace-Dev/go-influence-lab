@@ -1,4 +1,8 @@
-import { BOARD_SIZE, POINT_COUNT } from '../src/domain/board';
+import {
+  aiRuleSetup, DEFAULT_AI_SETUP, gameTurnColor, HANDICAP_OPTIONS, historyScoringReason,
+  initialGameColor, KOMI_OPTIONS, type AiGameSetup,
+} from '../src/domain/aiGameRules';
+import { BOARD_SIZE, POINT_COUNT, type Color } from '../src/domain/board';
 import { createRulePosition, playRuleAction, type RulePosition } from '../src/domain/rules';
 
 export type Move = number | null;
@@ -10,6 +14,10 @@ export const VISITS: Readonly<Record<Level, number>> = {
   beginner: 64, practice: 64, advanced: 64, challenge: 256, fast: 128, standard: 256,
 };
 export const MAX_MOVES = 1000;
+export const aiSetupSchema = {
+  type: 'object', required: ['handicap', 'komi'], additionalProperties: false,
+  properties: { handicap: { enum: HANDICAP_OPTIONS }, komi: { enum: KOMI_OPTIONS } },
+};
 
 export function isHumanLevel(level: Level): level is HumanLevel {
   return Object.hasOwn(HUMAN_PROFILES, level);
@@ -27,9 +35,10 @@ export function fromGtp(value: unknown): Move | undefined {
   return (BOARD_SIZE - Number(value.slice(1))) * BOARD_SIZE + columns.indexOf(value.charAt(0));
 }
 
-export function replayHistory(moves: readonly Move[]): RulePosition | undefined {
-  let position = createRulePosition();
-  for (const move of moves) {
+export function replayHistory(moves: readonly Move[], setup?: AiGameSetup, aiColor?: Color): RulePosition | undefined {
+  let position = createRulePosition(aiRuleSetup(setup));
+  for (const [ply, move] of moves.entries()) {
+    if (historyScoringReason(moves, setup, aiColor, ply) !== null) return undefined;
     const result = playRuleAction(position, move);
     if (!result.ok) return undefined;
     position = result.position;
@@ -37,18 +46,26 @@ export function replayHistory(moves: readonly Move[]): RulePosition | undefined 
   return position;
 }
 
-export function replay(moves: readonly Move[]): RulePosition | undefined {
-  const position = replayHistory(moves);
-  return position && position.consecutivePasses < 2 ? position : undefined;
+export function replay(moves: readonly Move[], setup?: AiGameSetup, aiColor?: Color): RulePosition | undefined {
+  if (historyScoringReason(moves, setup, aiColor) !== null) return undefined;
+  return replayHistory(moves, setup, aiColor);
 }
 
-export function makeQuery(id: string, moves: readonly Move[], visits: number, humanLevel?: HumanLevel) {
+const gtpColor = (color: Color) => color === 'black' ? 'B' : 'W';
+
+export function makeQuery(id: string, moves: readonly Move[], visits: number, humanLevel?: HumanLevel,
+  setup: AiGameSetup = DEFAULT_AI_SETUP) {
   return {
     id,
-    initialPlayer: 'B',
-    moves: moves.map((move, i) => [i % 2 === 0 ? 'B' : 'W', toGtp(move)]),
+    initialPlayer: gtpColor(initialGameColor(setup)),
+    ...(setup.handicap === 0 ? {} : {
+      initialStones: aiRuleSetup(setup).black.map((point) => ['B', toGtp(point)]),
+      // Match local scoring: selected komi is the only white compensation.
+      whiteHandicapBonus: '0',
+    }),
+    moves: moves.map((move, i) => [gtpColor(gameTurnColor(setup, i)), toGtp(move)]),
     rules: 'chinese',
-    komi: 7.5,
+    komi: setup.komi,
     boardXSize: BOARD_SIZE,
     boardYSize: BOARD_SIZE,
     analyzeTurns: [moves.length],

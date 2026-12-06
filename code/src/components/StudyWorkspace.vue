@@ -25,6 +25,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplate
 import ForceBalancePanel from './ForceBalancePanel.vue';
 import GoBoard from './GoBoard.vue';
 import SgfImportPanel from './SgfImportPanel.vue';
+import StatusNotice from './StatusNotice.vue';
 import StudySidebar from './StudySidebar.vue';
 import StudyTrialBar from './StudyTrialBar.vue';
 import { useSgfImportSession } from '../composables/useSgfImportSession';
@@ -181,17 +182,17 @@ const IMPORT_DISPLAY_OPTIONS = [
   { value: 'hidden', label: '隐藏' },
 ] as const satisfies readonly { value: DisplayMode; label: string }[];
 
-const feedback = shallowRef('');
-const feedbackIsError = shallowRef(false);
+const notice = shallowRef('');
+const noticeTone = shallowRef<'error' | 'info' | 'success'>('info');
 
-function setFeedback(text: string, isError = false): void {
-  feedback.value = text;
-  feedbackIsError.value = isError;
+function setNotice(text: string, tone: 'error' | 'info' | 'success' = 'info'): void {
+  notice.value = text;
+  noticeTone.value = tone;
 }
 
-function clearFeedback(): void {
-  feedback.value = '';
-  feedbackIsError.value = false;
+function clearNotice(): void {
+  notice.value = '';
+  noticeTone.value = 'info';
 }
 
 /** 屏幕阅读器只播报变化的那一位；视觉读数仍由上方 step-pill 展示。 */
@@ -249,49 +250,49 @@ function onBoardPlace(index: number): void {
     // 未进入试下：回放严格只读。用错误样式指出原因并给出准确入口，
     // 入口按钮本身也在紧贴棋盘处的试下条上，不用再去上面找。
     if (!trialActive.value) {
-      setFeedback(
+      setNotice(
         `这是只读回放：点「从第 ${sgf.step.value} 手试下」即可在不改原谱的前提下试自己的下法。`,
-        true,
+        'error',
       );
       return;
     }
     const outcome = sgf.playTrialAt(index);
     if (!outcome.ok) {
       if (outcome.reason === 'not-trial') {
-        setFeedback('当前不在试下状态：请先在棋盘下方点「从第 N 手试下」。', true);
+        setNotice('当前不在试下状态：请先在棋盘下方点「从第 N 手试下」。', 'error');
         return;
       }
-      setFeedback(failureMessage(outcome.reason, index), true);
+      setNotice(failureMessage(outcome.reason, index), 'error');
       return;
     }
     // 成功落子由棋盘与试下条（手数 / 轮次）直接体现，不再另弹成功提示。
-    clearFeedback();
+    clearNotice();
     return;
   }
   const outcome = study.handleBoardClick(index);
   if (!outcome.ok) {
     if (outcome.reason === 'not-interactive') {
-      setFeedback('当前处于主线浏览：请先跳到研习点，再选择预测点或试下一手。', true);
+      setNotice('当前处于主线浏览：请先跳到研习点，再选择预测点或试下一手。', 'error');
       return;
     }
-    setFeedback(failureMessage(outcome.reason, index), true);
+    setNotice(failureMessage(outcome.reason, index), 'error');
     return;
   }
 
   // 预测点已由侧栏与棋盘标记同步展示；只有提子这种必要信息才继续报。
   if (outcome.kind === 'predicted') {
-    clearFeedback();
+    clearNotice();
     return;
   }
 
   const trial = study.trial.value;
   if (trial !== null && trial.capturedCount > 0) {
-    setFeedback(
+    setNotice(
       `已按规则试下 ${trial.coordinate}（合法提子 ${trial.capturedCount} 颗），主线未被修改。`,
-      false,
+      'info',
     );
   } else {
-    clearFeedback();
+    clearNotice();
   }
 }
 
@@ -299,32 +300,32 @@ function onBoardContextUndo(): void {
   if (importActive.value) {
     if (trialActive.value) {
       if (trialMoveCount.value === 0) {
-        setFeedback('试下还没有落子：点合法空点试下，或点「返回原谱」退出试下。', true);
+        setNotice('试下还没有落子：点合法空点试下，或点「返回原谱」退出试下。', 'error');
         return;
       }
       sgf.undoTrialMove();
-      clearFeedback();
+      clearNotice();
       return;
     }
     if (sgf.canStepBack.value) {
       sgf.stepBack();
     }
-    clearFeedback();
+    clearNotice();
     return;
   }
   if (study.stage.value === 'trial') {
     study.returnToDemo();
-    clearFeedback();
+    clearNotice();
     return;
   }
   if (study.stage.value === 'prompt' && study.prediction.value !== null) {
     study.clearPrediction();
-    clearFeedback();
+    clearNotice();
     return;
   }
   if (study.canStepBack.value) {
     study.stepBack();
-    clearFeedback();
+    clearNotice();
   }
 }
 
@@ -334,24 +335,24 @@ function onSelectLesson(lessonId: string): void {
     sgf.clearImport();
   }
   study.selectLesson(lessonId);
-  clearFeedback();
+  clearNotice();
   void nextTick(() => focusBoard());
 }
 
 async function onPickSgfFile(file: File): Promise<void> {
   const ok = await sgf.loadFile(file);
   if (ok) {
-    clearFeedback();
+    clearNotice();
     void nextTick(() => focusBoard());
     return;
   }
   // 导入失败：盘面、手数与内置棋例一律保持不变。
-  setFeedback('导入失败：当前盘面未改动，可继续浏览原有内容或换一个文件。', true);
+  setNotice('导入失败：当前盘面未改动，可继续浏览原有内容或换一个文件。', 'error');
 }
 
 function onExitImport(): void {
   sgf.clearImport();
-  clearFeedback();
+  clearNotice();
   // 导入面板退出后回到「选择本地 SGF 文件」，否则焦点会掉到 body。
   void nextTick(() => importPanelRef.value?.focusPick());
 }
@@ -364,7 +365,7 @@ function onStartTrial(): void {
   if (!sgf.startTrial()) {
     return;
   }
-  clearFeedback();
+  clearNotice();
   void nextTick(() => focusBoard());
 }
 
@@ -373,7 +374,7 @@ function onUndoTrialMove(): void {
     return;
   }
   sgf.undoTrialMove();
-  clearFeedback();
+  clearNotice();
 }
 
 /** 清空试下：丢弃全部试下手，锚点不动（不重新锚定当前手数），可重新试下。 */
@@ -382,13 +383,13 @@ function onClearTrial(): void {
     return;
   }
   sgf.clearTrial();
-  clearFeedback();
+  clearNotice();
 }
 
 /** 一键回到原谱同手：丢弃试下分支，手数停在锚点。 */
 function onReturnToRecord(): void {
   sgf.returnToRecord();
-  clearFeedback();
+  clearNotice();
   // 焦点回到「从第 N 手试下」入口：用户下一步最可能再试一次。
   void nextTick(() => focusTrialEntry());
 }
@@ -398,7 +399,7 @@ function onJumpCheckpoint(checkpointId: string): void {
     return;
   }
   study.jumpToCheckpoint(checkpointId);
-  clearFeedback();
+  clearNotice();
   void nextTick(() => focusBoard());
 }
 
@@ -408,7 +409,7 @@ function onStepBack(): void {
   } else {
     study.stepBack();
   }
-  clearFeedback();
+  clearNotice();
 }
 
 function onStepForward(): void {
@@ -417,7 +418,7 @@ function onStepForward(): void {
   } else {
     study.stepForward();
   }
-  clearFeedback();
+  clearNotice();
 }
 
 function onGoToStart(): void {
@@ -426,7 +427,7 @@ function onGoToStart(): void {
   } else {
     study.goToStep(0);
   }
-  clearFeedback();
+  clearNotice();
 }
 
 function onGoToEnd(): void {
@@ -435,7 +436,7 @@ function onGoToEnd(): void {
   } else {
     study.goToStep(study.totalMoves.value);
   }
-  clearFeedback();
+  clearNotice();
 }
 
 function onChangeDisplay(mode: DisplayMode): void {
@@ -456,17 +457,17 @@ function onToggleNumbers(): void {
 
 function onReveal(): void {
   study.revealCheckpoint();
-  clearFeedback();
+  clearNotice();
 }
 
 function onSkipAndReveal(): void {
   study.skipAndReveal();
-  clearFeedback();
+  clearNotice();
 }
 
 function onReturnToDemo(): void {
   study.returnToDemo();
-  clearFeedback();
+  clearNotice();
 }
 
 watch(
@@ -478,7 +479,7 @@ watch(
     sgf.trial.value?.anchorStep,
   ],
   () => {
-    clearFeedback();
+    clearNotice();
   },
 );
 </script>
@@ -656,25 +657,10 @@ watch(
           </div>
         </div>
 
-        <!-- 反馈只保留错误与必要说明；成功结果由棋盘与上方读数直接体现 -->
-        <p
-          v-if="feedback"
-          class="study-notice"
-          :class="{ 'study-notice--error': feedbackIsError }"
-          :role="feedbackIsError ? 'alert' : 'status'"
-          aria-live="polite"
-        >
-          <span>{{ feedback }}</span>
-          <button
-            type="button"
-            class="study-notice__close"
-            aria-label="关闭提示"
-            @click="clearFeedback"
-          >
-            ✕
-          </button>
-        </p>
-
+        <!-- 反馈槽：固定高度，不推棋盘 -->
+        <div class="study-notice-slot">
+          <StatusNotice :text="notice" :tone="noticeTone" @dismiss="clearNotice" />
+        </div>
         <div class="study-stage__board">
           <GoBoard
             ref="boardRef"
@@ -1223,38 +1209,11 @@ watch(
   font-weight: 700;
 }
 
-.study-notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px;
-  border: 1px solid var(--color-info-border);
-  border-left: 3.5px solid var(--color-info);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-  font-size: 12.5px;
-  font-weight: 550;
-  line-height: 1.45;
-}
-
-.study-notice--error {
-  border-color: var(--color-danger-border);
-  border-left-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-strong);
-}
-
-.study-notice__close {
+.study-notice-slot {
+  display: grid;
   flex: none;
-  min-width: 26px;
-  min-height: 26px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
+  height: 26px;
+  min-width: 0;
 }
 
 .study-sidebar-wrap {

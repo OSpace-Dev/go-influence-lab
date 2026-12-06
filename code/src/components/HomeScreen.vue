@@ -4,7 +4,6 @@ export interface HomeEntry {
   readonly id: HomeEntryId;
   readonly label: string;
   readonly caption: string;
-  readonly detail: string;
   /** 仅人机对局需要提示外部依赖。 */
   readonly tag?: string;
 }
@@ -30,26 +29,22 @@ const ENTRIES: readonly HomeEntry[] = [
   {
     id: 'trial',
     label: '试摆',
-    caption: '自由摆子 · 或黑白轮流',
-    detail: '自由摆子不裁定规则；切到黑白轮流则提子、禁入、简单劫生效。',
+    caption: '自由摆子或黑白轮流',
   },
   {
     id: 'duel',
     label: '双人对局',
-    caption: '两人轮流 · 完整规则',
-    detail: '提子、禁入、简单劫、停着与中国数子（不判死活）；两人对坐即可开下。',
+    caption: '停着、标死与中国数子',
   },
   {
     id: 'study',
     label: '棋谱研习',
     caption: '内置棋例 · 导入 SGF',
-    detail: '逐手推进原创教学棋例，或导入本地棋谱回放、试下与对比。',
   },
   {
     id: 'ai',
     label: '人机对局',
-    caption: '本机 KataGo · 可续下',
-    detail: '需先在本机启动 KataGo 服务；棋局存入本机棋局库，可随时继续上局。',
+    caption: '新开一局或继续上局',
     tag: '需本机服务',
   },
 ];
@@ -90,7 +85,7 @@ defineExpose({ focusEntry });
           </svg>
         </span>
         <h1 id="home-title" class="home__title">手·势</h1>
-        <p class="home__tagline">19 路围棋布局台 · 选一个工作区开始</p>
+        <p class="home__tagline">19 路围棋布局台</p>
       </header>
 
       <section class="home__entries" aria-labelledby="home-entries-heading">
@@ -168,8 +163,6 @@ defineExpose({ focusEntry });
 
                 <span v-if="entry.tag" class="home-card__tag">{{ entry.tag }}</span>
               </span>
-
-              <span class="home-card__detail">{{ entry.detail }}</span>
 
               <span class="home-card__enter" aria-hidden="true">
                 进入
@@ -444,12 +437,6 @@ defineExpose({ focusEntry });
   font-size: 10.5px;
   font-weight: 650;
   white-space: nowrap;
-}
-
-.home-card__detail {
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  line-height: 1.55;
 }
 
 .home-card__enter {

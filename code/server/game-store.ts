@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { AiGameSetup } from '../src/domain/aiGameRules';
 import type { Color } from '../src/domain/board';
 import { ServiceError } from './errors';
 import type { Move } from './protocol';
@@ -10,17 +11,17 @@ export type GameFilter = 'active' | 'finished' | 'archived';
 export type GameSnapshot = { moves: Move[]; dead: number[]; result: null | 'resigned' | 'scored' };
 export type GameRecord = {
   id: string; revision: number; title: string; archived: boolean;
-  createdAt: string; updatedAt: string; playerColor: Color; level: GameLevel; snapshot: GameSnapshot;
+  createdAt: string; updatedAt: string; playerColor: Color; level: GameLevel; setup?: AiGameSetup; snapshot: GameSnapshot;
 };
 
 type GameRow = {
   id: string; revision: number; title: string; archived: number;
-  created_at: string; updated_at: string; player_color: Color; level: GameLevel; snapshot: string;
+  created_at: string; updated_at: string; player_color: Color; level: GameLevel; setup: string | null; snapshot: string;
 };
 type Patch = { title?: string; archived?: boolean };
-const columns = 'id, revision, title, archived, created_at, updated_at, player_color, level, snapshot';
-const rulesVersion = 1; // 19x19, simple ko, no suicide, Chinese area scoring, komi 7.5.
-const databaseVersion = 1;
+const columns = 'id, revision, title, archived, created_at, updated_at, player_color, level, snapshot, setup';
+const rulesVersion = 1; // 19×19, simple ko, no suicide, area scoring. NULL setup denotes legacy play.
+const databaseVersion = 2;
 
 function toRecord(row: unknown): GameRecord {
   const game = row as GameRow;
@@ -28,6 +29,7 @@ function toRecord(row: unknown): GameRecord {
     id: game.id, revision: game.revision, title: game.title, archived: game.archived === 1,
     createdAt: game.created_at, updatedAt: game.updated_at, playerColor: game.player_color,
     level: game.level, snapshot: JSON.parse(game.snapshot) as GameSnapshot,
+    ...(game.setup === null ? {} : { setup: JSON.parse(game.setup) as AiGameSetup }),
   };
 }
 
@@ -48,8 +50,8 @@ function migrate(db: DatabaseSync): void {
   transaction(db, 'BEGIN IMMEDIATE', () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (version === databaseVersion) return;
-    if (version !== 0) throw new Error('Unsupported game database version');
-    db.exec(`
+    if (version !== 0 && version !== 1) throw new Error('Unsupported game database version');
+    if (version === 0) db.exec(`
       CREATE TABLE games (
         id TEXT PRIMARY KEY,
         revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}),
@@ -65,6 +67,9 @@ function migrate(db: DatabaseSync): void {
       ) STRICT;
       CREATE INDEX games_active_finished ON games (finished, updated_at DESC, id DESC) WHERE archived = 0;
       CREATE INDEX games_archived ON games (updated_at DESC, id DESC) WHERE archived = 1;
+    `);
+    db.exec(`
+      ALTER TABLE games ADD COLUMN setup TEXT CHECK (setup IS NULL OR json_valid(setup));
       PRAGMA user_version = ${databaseVersion};
     `);
   });
@@ -90,7 +95,7 @@ export class GameStore {
       db.exec('PRAGMA synchronous = FULL');
       this.#find = db.prepare(`SELECT ${columns} FROM games WHERE id = ?`);
       this.#insert = db.prepare(`INSERT INTO games (${columns}, rules_version)
-        VALUES (?, 0, '未命名棋局', 0, ?, ?, ?, ?, ?, ${rulesVersion}) RETURNING ${columns}`);
+        VALUES (?, 0, '未命名棋局', 0, ?, ?, ?, ?, ?, ?, ${rulesVersion}) RETURNING ${columns}`);
       this.#save = db.prepare(`UPDATE games SET snapshot = ?, revision = revision + 1, updated_at = ?
         WHERE id = ? AND revision = ? RETURNING ${columns}`);
       this.#patch = db.prepare(`UPDATE games SET title = coalesce(?, title), archived = coalesce(?, archived),
@@ -112,10 +117,11 @@ export class GameStore {
 
   close(): void { this.#db.close(); }
 
-  create(playerColor: Color, level: GameLevel): GameRecord {
+  create(playerColor: Color, level: GameLevel, setup?: AiGameSetup): GameRecord {
     const now = new Date().toISOString();
     const snapshot: GameSnapshot = { moves: [], dead: [], result: null };
-    return toRecord(this.#insert.get(randomUUID(), now, now, playerColor, level, JSON.stringify(snapshot)));
+    return toRecord(this.#insert.get(randomUUID(), now, now, playerColor, level, JSON.stringify(snapshot),
+      setup === undefined ? null : JSON.stringify(setup)));
   }
 
   get(id: string): GameRecord {

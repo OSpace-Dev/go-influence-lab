@@ -1,14 +1,15 @@
 import staticFiles from '@fastify/static';
 import Fastify from 'fastify';
+import type { AiMoveContext } from '../src/domain/aiGameRules';
 import { POINT_COUNT } from '../src/domain/board';
 import type { AnalysisEngine } from './engine';
 import { ServiceError } from './errors';
 import { registerGameRoutes, requireJson } from './game-routes';
-import { LEVELS, MAX_MOVES, object, replay, type Level, type Move } from './protocol';
+import { aiSetupSchema, LEVELS, MAX_MOVES, object, replay, type Level, type Move } from './protocol';
 
 const prefix = '/api/katago';
 const bodyLimit = 64 * 1024;
-type MoveBody = { moves: Move[]; level: Level };
+type MoveBody = { moves: Move[]; level: Level } & Partial<AiMoveContext>;
 type AppOptions = {
   engine: Pick<AnalysisEngine, 'ready' | 'humanReady' | 'move' | 'stop'>;
   staticRoot?: string;
@@ -21,6 +22,8 @@ const moveSchema = {
   type: 'object', required: ['moves', 'level'], additionalProperties: false,
   properties: {
     level: { type: 'string', enum: LEVELS },
+    setup: aiSetupSchema,
+    aiColor: { enum: ['black', 'white'] },
     moves: {
       type: 'array', maxItems: MAX_MOVES,
       items: { anyOf: [{ type: 'integer', minimum: 0, maximum: POINT_COUNT - 1 }, { type: 'null' }] },
@@ -68,8 +71,10 @@ export function createApp({ engine, staticRoot, gameDbPath, publicPort, logger =
     schema: { body: moveSchema },
     onRequest: requireJson,
   }, async (req, reply) => {
-    const { moves, level } = req.body;
-    const position = replay(moves);
+    const { moves, level, setup, aiColor } = req.body;
+    if ((setup === undefined) !== (aiColor === undefined)) throw new ServiceError('INVALID_REQUEST');
+    // `aiColor` identifies whose passes end the game, not whose turn we can analyze.
+    const position = replay(moves, setup, aiColor);
     if (!position) throw new ServiceError('INVALID_HISTORY');
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -78,7 +83,7 @@ export function createApp({ engine, staticRoot, gameDbPath, publicPort, logger =
     reply.raw.once('close', abort);
     if (reply.raw.destroyed) abort();
     try {
-      return { move: await engine.move(moves, position, level, controller.signal) };
+      return { move: await engine.move(moves, position, level, controller.signal, setup) };
     } catch (error) {
       if (!controller.signal.aborted) throw error;
       reply.hijack(); // No response/log after the peer disconnects.

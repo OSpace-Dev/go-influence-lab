@@ -19,6 +19,7 @@ import GoBoard from './components/GoBoard.vue';
 import HomeScreen from './components/HomeScreen.vue';
 import MoveComparisonPanel from './components/MoveComparisonPanel.vue';
 import RuleControls from './components/RuleControls.vue';
+import StatusNotice from './components/StatusNotice.vue';
 import StudyWorkspace from './components/StudyWorkspace.vue';
 import WorkspaceHeader, { type WorkspaceMode } from './components/WorkspaceHeader.vue';
 import { useFitViewport } from './composables/useFitViewport';
@@ -288,18 +289,6 @@ const guideCloseButton = useTemplateRef<HTMLButtonElement>('guideCloseButton');
 const notice = shallowRef('');
 const noticeTone = shallowRef<'error' | 'info' | 'success'>('info');
 const noticeTimeoutId = shallowRef<number | null>(null);
-
-const noticeIcon = computed(() => {
-  switch (noticeTone.value) {
-    case 'error':
-      return '🚫';
-    case 'success':
-      return '✓';
-    case 'info':
-    default:
-      return 'ℹ️';
-  }
-});
 
 function setNotice(text: string, tone: 'error' | 'info' | 'success' = 'info', dismissAfter = 1500): void {
   // 清除任何已存在的超时
@@ -881,25 +870,10 @@ watch(boardMode, () => {
               @select-slot="comparison.select"
             />
 
-            <!-- 唯一状态播报点：贴近棋盘顶部，操作报错或进入数子时第一眼可见 -->
-            <p
-              v-if="notice"
-              class="notice"
-              :class="`notice--${noticeTone}`"
-              role="status"
-              aria-live="polite"
-            >
-              <span class="notice__icon" aria-hidden="true">{{ noticeIcon }}</span>
-              <span class="notice__text">{{ notice }}</span>
-              <button
-                type="button"
-                class="notice__dismiss"
-                aria-label="关闭提示"
-                @click="clearNotice"
-              >
-                ✕
-              </button>
-            </p>
+            <!-- 唯一状态播报点：固定高度提示槽，提示出现/消失都不改变棋盘位置 -->
+            <div class="stage__notice-slot">
+              <StatusNotice :text="notice" :tone="noticeTone" @dismiss="clearNotice" />
+            </div>
 
             <div class="stage__board">
               <GoBoard
@@ -1005,10 +979,6 @@ watch(boardMode, () => {
                     </div>
                   </div>
 
-                  <p class="card__meta">
-                    换色、撤销、比较两个落点、势力图层与手数都在棋盘上方快捷条。
-                  </p>
-
                   <div class="action-row">
                     <button
                       type="button"
@@ -1076,7 +1046,7 @@ watch(boardMode, () => {
                 </button>
               </div>
               <p v-if="!advancedSettingsCollapsed" class="card__desc">
-                棋子质感同时应用到棋盘、图例与比较候选；势力图层与手数在棋盘上方快捷条切换。
+                棋子质感同时应用到棋盘、图例与比较候选。
               </p>
 
               <div
@@ -1206,6 +1176,17 @@ watch(boardMode, () => {
   gap: 10px;
 }
 
+/*
+ * 提示槽：始终存在、高度固定，提示只在槽内单行收口（见 StatusNotice）。
+ * 所有断点都保留这一行，提示出现或消失都不会让棋盘上下跳动。
+ */
+.stage__notice-slot {
+  display: grid;
+  flex: none;
+  height: var(--stage-notice-slot);
+  min-width: 0;
+}
+
 .stage__board {
   min-width: 0;
 }
@@ -1244,69 +1225,6 @@ watch(boardMode, () => {
   opacity: 1;
 }
 
-.notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 12px;
-  border: 1px solid var(--color-info-border);
-  border-left: 3.5px solid var(--color-info);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-soft);
-  color: var(--color-info-text);
-  font-size: 12.5px;
-  font-weight: 550;
-  line-height: 1.45;
-}
-
-.notice--error {
-  border-color: var(--color-danger-border);
-  border-left-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger-strong);
-  font-weight: 600;
-}
-
-.notice--success {
-  border-color: var(--color-success-border);
-  border-left-color: var(--color-success);
-  background: var(--color-success-soft);
-  color: var(--color-success-strong);
-  font-weight: 600;
-}
-
-.notice__icon {
-  flex: none;
-  font-size: 14px;
-  line-height: 1;
-}
-
-.notice__text {
-  min-width: 0;
-  flex: 1;
-}
-
-.notice__dismiss {
-  flex: none;
-  min-width: 26px;
-  min-height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  opacity: 0.8;
-  transition: all var(--duration-fast) var(--ease-standard);
-}
-
-.notice__dismiss:hover {
-  background: rgb(255 255 255 / 10%);
-  opacity: 1;
-}
-
 .card {
   position: relative;
   display: flex;
@@ -1342,12 +1260,6 @@ watch(boardMode, () => {
   font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.card__meta {
-  color: var(--color-text-muted);
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1796,21 +1708,8 @@ watch(boardMode, () => {
     min-height: 0;
   }
 
-  .stage > .notice {
+  .stage__notice-slot {
     grid-row: 2;
-    align-self: center;
-    padding: 2px 10px;
-    font-size: 12px;
-    /*
-     * 提示槽高度固定，不再由内容撑大：单行提示正好填满；更长的文案自然溢到
-     * 槽位上方/下方（覆盖住的只是棋盘上沿一条），保证「出现提示时交叉点不移位」。
-     */
-  }
-
-  /* 关闭按钮跟着紧凑：它原本 26px 高，会把提示条顶出槽位。 */
-  .stage > .notice .notice__dismiss {
-    min-width: 20px;
-    min-height: 20px;
   }
 
   .stage__board {

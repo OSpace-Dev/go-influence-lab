@@ -8,12 +8,13 @@
  * - 终局（连续两次停着）只允许标死、取消标死、确认计分或撤销；确认后冻结
  *   结果，需显式「返回修改死子」才能继续改，撤销终局最后一步会同时清掉
  *   死子与确认状态。
- * - 数子只在中国规则下按「活子 + 单色边界空点」计算，白贴 7.5 点固定；
+ * - 按「活子 + 单色边界空点」数子，默认白贴 7.5 点；
  *   提子数只展示，不参与计分；未确认时**不提供**胜负结论。
  */
 
 import { computed, shallowRef, type ComputedRef } from 'vue';
 
+import { scoringReasonAt, type ScoringReason } from '../domain/aiGameRules';
 import type { Board, Color, Move } from '../domain/board';
 import {
   collectGroup,
@@ -21,9 +22,10 @@ import {
   playRuleAction,
   type RuleAction,
   type RulePosition,
+  type RuleSetup,
 } from '../domain/rules';
-import { calculateAreaScore } from '../domain/scoring';
-import { RULE_KOMI, type AreaScore, type RulePhase } from '../ui/rulePresentation';
+import { calculateAreaScore, DEFAULT_KOMI } from '../domain/scoring';
+import type { AreaScore, RulePhase } from '../ui/rulePresentation';
 
 /** 规则对局的动作结果：成功或带原因的拒绝。 */
 export type RuleOutcome =
@@ -32,6 +34,14 @@ export type RuleOutcome =
 
 /** 空死子集合（复用同一引用，避免每次计算都新建）。 */
 const NO_DEAD: ReadonlySet<number> = Object.freeze(new Set<number>());
+
+type RuleGameOpening = Readonly<{ setup?: RuleSetup; komi?: number; autoPassColor?: Color }>;
+
+function scoringReasonForStack(stack: readonly RulePosition[], autoPassColor?: Color): ScoringReason | null {
+  const last = stack.at(-1)?.lastAction;
+  return scoringReasonAt((offset) => stack[stack.length - 1 - offset]?.lastAction?.index,
+    last?.color, autoPassColor);
+}
 
 export type RuleGame = Readonly<{
   /** 当前完整局面（栈顶）。 */
@@ -50,6 +60,7 @@ export type RuleGame = Readonly<{
   lastMove: ComputedRef<Move | null>;
   /** 阶段：对局中 / 待确认 / 已确认。 */
   phase: ComputedRef<RulePhase>;
+  scoringReason: ComputedRef<ScoringReason | null>;
   /** 已被标为死子的交叉点。 */
   dead: ComputedRef<ReadonlySet<number>>;
   deadCount: ComputedRef<number>;
@@ -69,7 +80,7 @@ export type RuleGame = Readonly<{
   pass: () => RuleOutcome;
   /** 撤销一步（含停着），并清理死子与确认状态。 */
   undo: () => void;
-  /** 清盘：回到空盘黑先。 */
+  /** 清盘：回到本局的初始盘面与首手方。 */
   clear: () => void;
   /** 从着手序列与可选死子/确认状态恢复完整局面；若着手非法则返回 false 且不改动原状态。 */
   restore: (
@@ -78,6 +89,7 @@ export type RuleGame = Readonly<{
       dead?: readonly number[];
       confirmed?: boolean;
     }>,
+    opening?: RuleGameOpening,
   ) => boolean;
   /** 整块切换死子标记；只在待确认阶段生效。返回是否发生变化。 */
   toggleDead: (index: number) => boolean;
@@ -87,8 +99,14 @@ export type RuleGame = Readonly<{
   reopenScoring: () => boolean;
 }>;
 
-export function useRuleGame(): RuleGame {
-  const stack = shallowRef<readonly RulePosition[]>([createRulePosition()]);
+export function useRuleGame(initialOpening: RuleGameOpening = {}): RuleGame {
+  const game = shallowRef({ opening: initialOpening, stack: [createRulePosition(initialOpening.setup)] as readonly RulePosition[] });
+  const stack = computed(() => game.value.stack);
+  const scoringReason = computed(() => scoringReasonForStack(stack.value, game.value.opening.autoPassColor));
+
+  function replaceStack(next: readonly RulePosition[]): void {
+    game.value = { ...game.value, stack: next };
+  }
   /** 内部可写状态；对外只暴露只读 computed，避免外部直接改死子集合。 */
   const deadState = shallowRef<ReadonlySet<number>>(NO_DEAD);
   const confirmedState = shallowRef(false);
@@ -105,7 +123,7 @@ export function useRuleGame(): RuleGame {
     if (confirmedState.value) {
       return 'confirmed';
     }
-    return position.value.consecutivePasses >= 2 ? 'finished' : 'playing';
+    return scoringReason.value === null ? 'playing' : 'finished';
   });
 
   const board = computed<Board>(() => position.value.board);
@@ -132,8 +150,9 @@ export function useRuleGame(): RuleGame {
     return all[all.length - 2]?.board ?? null;
   });
 
-  const score = computed(() => calculateAreaScore(board.value, deadState.value, RULE_KOMI));
-  const estimate = computed(() => calculateAreaScore(board.value, NO_DEAD, RULE_KOMI));
+  const komi = computed(() => game.value.opening.komi ?? DEFAULT_KOMI);
+  const score = computed(() => calculateAreaScore(board.value, deadState.value, komi.value));
+  const estimate = computed(() => calculateAreaScore(board.value, NO_DEAD, komi.value));
   const dead = computed<ReadonlySet<number>>(() => deadState.value);
   const deadCount = computed(() => deadState.value.size);
 
@@ -146,7 +165,7 @@ export function useRuleGame(): RuleGame {
 
   /** 入栈并清空终局编辑状态：任何新动作都意味着对局继续。 */
   function push(next: RulePosition): void {
-    stack.value = Object.freeze([...stack.value, next]);
+    replaceStack(Object.freeze([...stack.value, next]));
     deadState.value = NO_DEAD;
     confirmedState.value = false;
   }
@@ -179,14 +198,14 @@ export function useRuleGame(): RuleGame {
     if (stack.value.length <= 1) {
       return;
     }
-    stack.value = stack.value.slice(0, -1);
+    replaceStack(stack.value.slice(0, -1));
     // 撤销可能离开终局：死子与确认状态必须一起清理，避免把旧标记带到新局面。
     deadState.value = NO_DEAD;
     confirmedState.value = false;
   }
 
   function clear(): void {
-    stack.value = [createRulePosition()];
+    replaceStack([stack.value[0]!]);
     deadState.value = NO_DEAD;
     confirmedState.value = false;
   }
@@ -197,9 +216,11 @@ export function useRuleGame(): RuleGame {
       dead?: readonly number[];
       confirmed?: boolean;
     }>,
+    opening = game.value.opening,
   ): boolean {
-    const nextStack: RulePosition[] = [createRulePosition()];
+    const nextStack: RulePosition[] = [createRulePosition(opening.setup)];
     for (const move of snapshot.moves) {
+      if (scoringReasonForStack(nextStack, opening.autoPassColor) !== null) return false;
       const top = nextStack[nextStack.length - 1]!;
       const outcome = playRuleAction(top, move);
       if (!outcome.ok) {
@@ -209,7 +230,7 @@ export function useRuleGame(): RuleGame {
     }
 
     const finalPosition = nextStack[nextStack.length - 1]!;
-    const canScore = finalPosition.consecutivePasses >= 2;
+    const canScore = scoringReasonForStack(nextStack, opening.autoPassColor) !== null;
     const nextDead = new Set<number>();
     if (canScore && snapshot.dead !== undefined) {
       for (const point of snapshot.dead) {
@@ -224,7 +245,7 @@ export function useRuleGame(): RuleGame {
       }
     }
 
-    stack.value = Object.freeze(nextStack);
+    game.value = { opening, stack: Object.freeze(nextStack) };
     deadState.value = nextDead.size > 0 ? nextDead : NO_DEAD;
     confirmedState.value = Boolean(canScore && snapshot.confirmed);
     return true;
@@ -284,6 +305,7 @@ export function useRuleGame(): RuleGame {
     lastAction,
     lastMove,
     phase,
+    scoringReason,
     dead,
     deadCount,
     score,
